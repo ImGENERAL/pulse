@@ -10,6 +10,7 @@ final class Core: NSObject, WKScriptMessageHandler {
 
     let strap = StrapManager()
     let health = HealthManager()
+    let inbox = GlucoseInbox()
     weak var web: WKWebView?
     private var pageReady = false
     private var pendingDays = Set<String>()
@@ -36,6 +37,7 @@ final class Core: NSObject, WKScriptMessageHandler {
         health.onWorkouts = { [weak self] items in self?.send(["type": "healthWorkouts", "items": items]) }
         health.onSteps = { [weak self] days in self?.send(["type": "steps", "days": days]) }
         health.onStatus = { [weak self] s in self?.send(["type": "healthStatus", "status": s]) }
+        inbox.ensureFolder()
         strap.start()
     }
 
@@ -93,6 +95,7 @@ final class Core: NSObject, WKScriptMessageHandler {
             send(["type": "hub", "url": hubURL, "code": hubCode])
             send(["type": "healthStatus", "status": health.status()])
             pushDays(); pushGlucose()
+            scanInbox()
             health.connect()
         case "save":
             if let json = body["json"] as? String { saveState(json) }
@@ -106,7 +109,9 @@ final class Core: NSObject, WKScriptMessageHandler {
             strap.syncNow(manual: true)
         case "resendStrap":
             pendingDays.formUnion(strap.store.allKeys()); savePending(); pushDays()
-        case "syncHealth", "connectHealth": health.connect(force: true)
+        case "syncHealth", "connectHealth": health.connect(force: true); scanInbox()
+        case "openFiles": if let u = URL(string: "shareddocuments://") { UIApplication.shared.open(u) }
+        case "openShortcuts": if let u = URL(string: "shortcuts://") { UIApplication.shared.open(u) }
         case "openSettings":
             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
         case "haptic":
@@ -129,6 +134,12 @@ final class Core: NSObject, WKScriptMessageHandler {
         var days: [String: Any] = [:]
         for k in pendingDays.sorted().suffix(40) { if let d = strap.store.load(k) { days[k] = d } }
         send(["type": "strapDays", "days": days])
+    }
+
+    func scanInbox() {
+        let rows = inbox.scan()
+        if !rows.isEmpty { pendingGlucose.append(contentsOf: rows); pushGlucose() }
+        send(["type": "inboxStatus", "status": inbox.status()])
     }
 
     private func pushGlucose() {

@@ -585,13 +585,25 @@ function renderStrain(){const v=$('#v-strain');const k=sel,d=S.days[k]||{},g=gui
  if(fin(st))draw('stepBars',(W,H)=>barsDays(W,H,ks,x=>S.steps[x],{color:()=>'rgba(34,196,201,.7)',fy:v=>v>=1000?(v/1000)+'k':v}))}
 
 /* ================= GLUCOSE ================= */
-let healthStatus=null;
+let healthStatus=null,inboxStatus=null;
 function healthCard(){if(!NATIVE)return `<div class="card"><h3>Connect your Dexcom</h3><p class="mut small" style="margin:6px 0 0">Glucose comes from Apple Health through the PULSE iPhone app. Here you can drop a Dexcom Clarity CSV in Settings → Data.</p></div>`;
- const s=healthStatus||{};const newest=s.newest?new Date(s.newest):null;
- const state=!s.available?'Apple Health is not available on this device.':s.error?'Problem: '+s.error:!s.asked?'Not connected yet.':s.total>0?`Connected. ${s.total.toLocaleString()} readings received${newest?`, newest ${newest.toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`:''}.`:'Connected, but Apple Health gave PULSE no glucose readings yet.';
- return `<div class="card"><div class="ch"><h3>Dexcom via Apple Health</h3><span class="pill">${s.total>0?'On':'Check'}</span></div><p style="margin:0 0 10px;font-size:14px">${esc(state)}</p>
-  ${s.total>0?'':`<ol class="small mut" style="margin:0 0 12px;padding-left:1.2em"><li>Dexcom ONE+ app → Connections → Apple Health → turn on.</li><li>Tap <b>Connect Apple Health</b> below and allow <b>Blood Glucose</b>.</li><li>Already asked once? iPhone Settings → Health → Data Access &amp; Devices → PULSE → turn on Blood Glucose.</li><li>Dexcom shares readings with a 3-hour delay, so the newest hours fill in later.</li></ol>`}
-  <div class="row"><button class="btn" data-act="hk">Connect Apple Health</button><button class="btn ghost" data-act="hkSettings">iPhone Settings</button></div></div>`}
+ const s=healthStatus||{},ib=inboxStatus||{};const fmt=t=>new Date(t).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+ const direct=s.total>0,viaFile=ib.total>0;
+ const state=viaFile?`Shortcut feed on. ${ib.total.toLocaleString()} readings received, newest ${fmt(ib.newest)}.`:direct?`Connected. ${s.total.toLocaleString()} readings received${s.newest?`, newest ${fmt(s.newest)}`:''}.`:!s.available?'Apple Health is not available on this device.':s.error?'Apple Health refused PULSE: '+s.error:!s.asked?'Not connected yet.':'Connected, but Apple Health gave PULSE no glucose readings.';
+ const blocked=!direct&&!viaFile;
+ return `<div class="card"><div class="ch"><h3>Dexcom glucose</h3><span class="pill">${direct||viaFile?'On':'Setup'}</span></div><p style="margin:0 0 10px;font-size:14px">${esc(state)}</p>
+  ${blocked?`<p class="small" style="margin:0 0 8px"><b>If no Health permission box ever appeared</b>, iOS is not giving this sideloaded app access to Health (common with a free Apple ID). Use the Shortcut feed instead. It needs no permission from PULSE:</p>
+  <ol class="small mut" style="margin:0 0 12px;padding-left:1.2em">
+  <li>Dexcom ONE+ app → Connections → Apple Health → on.</li>
+  <li>Shortcuts app → <b>Automation</b> → + → <b>Time of Day</b> (repeat daily, run immediately). Make 3–4 of them, e.g. 7:00, 13:00, 19:00, 23:00.</li>
+  <li>Add action <b>Find Health Samples</b>: Type = Blood Glucose, Start Date is in the last 2 days, Sort by Start Date, Limit off. Allow Health access when it asks.</li>
+  <li>Add <b>Repeat with Each</b> (the samples). Inside: action <b>Text</b> containing: Start Date (Format Date → ISO 8601), a comma, then Value.</li>
+  <li>After the loop: <b>Combine Text</b> (Repeat Results, New Lines).</li>
+  <li>Then <b>Save File</b>: Ask Where to Save OFF, destination <b>On My iPhone → PULSE → Glucose</b>, name <b>glucose.txt</b>, Overwrite ON.</li>
+  <li>Open PULSE. It picks the file up on every open and in the background.</li></ol>
+  <div class="row"><button class="btn" data-act="openShortcuts">Open Shortcuts</button><button class="btn ghost" data-act="hk">Try Apple Health again</button></div>
+  <p class="small mut" style="margin:10px 0 0">Or import a Dexcom Clarity CSV in Settings → Data & devices.</p>`
+  :`<div class="row"><button class="btn ghost" data-act="hk">Refresh</button><button class="btn ghost" data-act="openShortcuts">Shortcuts</button></div>`}</div>`}
 function renderGlucose(){const v=$('#v-glucose');const k=sel;const gs=S.glucose[k],c=S.gcurve[k];const any=Object.keys(S.glucose).length;
  if(!any){v.innerHTML=healthCard();return}
  let h='';
@@ -762,7 +774,7 @@ document.addEventListener('touchend',e=>{if(!tx0)return;const t=e.changedTouches
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){go(g.dataset.go);return}
  const del=e.target.closest('[data-del]');if(del){const l=S.logs.find(x=>x.id===del.dataset.del);S.logs=S.logs.filter(x=>x.id!==del.dataset.del);if(l){analyzeAll([effDay(l.t)]);save()}render();return}
  const a=e.target.closest('[data-act]');if(a){const t=a.dataset.act;
-  if(t==='log')openSheet();else if(t==='hk')post({type:'connectHealth'});else if(t==='hkSettings')post({type:'openSettings'});else if(t==='sync')post({type:'syncStrap'});else if(t==='pair')post({type:'pairStrap'});else if(t==='resend')post({type:'resendStrap'});
+  if(t==='log')openSheet();else if(t==='hk')post({type:'connectHealth'});else if(t==='openShortcuts')post({type:'openShortcuts'});else if(t==='hkSettings')post({type:'openSettings'});else if(t==='sync')post({type:'syncStrap'});else if(t==='pair')post({type:'pairStrap'});else if(t==='resend')post({type:'resendStrap'});
   else if(t==='reanalyze'){analyzeAll();save();toast('Scores recalculated')}else if(t==='hub'){hubInfo={url:$('#hubUrl').value.trim(),code:$('#hubCode').value.trim()};post({type:'hub',...hubInfo});hubMsg='Sending…';renderData()}
   else if(t==='export')exportBackup();else if(t==='wipe')wipe();return}
  const tm=e.target.closest('[data-tm]');if(tm){trendM=tm.dataset.tm;renderTrends();return}const tr=e.target.closest('[data-tr]');if(tr){trendR=+tr.dataset.tr;renderTrends();return}
@@ -779,6 +791,7 @@ window.pulseNative={receive(m){try{
  else if(m.type==='glucose'){addReadings(m.readings||[]);analyzeAll(Object.keys(S.glucose).slice(-40).flatMap(k=>[k,addDays(k,1)]));save();render()}
  else if(m.type==='healthWorkouts'){leaveDemo();for(const w of m.items||[]){if(S.workouts.some(x=>x.src==='health'&&x.t===w.start))continue;S.workouts.push({t:w.start,end:w.end,d:dkey(new Date(w.start)),a:w.type,min:Math.round((w.end-w.start)/60000),kcal:w.kcal,src:'health'})}normalize(S);save();if(['home','strain'].includes(view))render()}
  else if(m.type==='steps'){leaveDemo();Object.assign(S.steps,m.days||{});save()}
+ else if(m.type==='inboxStatus'){inboxStatus=m.status;if(['glucose','data'].includes(view))render()}
  else if(m.type==='healthStatus'){healthStatus=m.status;if(['glucose','data'].includes(view))render()}
  else if(m.type==='live'){liveSample(m.bpm,m.rr||[])}
  else if(m.type==='hub'){hubInfo={url:m.url||'',code:m.code||''}}

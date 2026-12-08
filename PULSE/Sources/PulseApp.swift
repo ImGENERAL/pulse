@@ -15,7 +15,7 @@ struct PulseApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: phase) { p in
-            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect() }
+            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect(); Core.shared.scanInbox() }
             if p == .background { Core.shared.scheduleRefresh() }
         }
     }
