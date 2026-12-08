@@ -1,0 +1,172 @@
+import BackgroundTasks
+import Foundation
+import UIKit
+import WebKit
+
+/// Glue between the strap, Apple Health, saved state, the PC hub and the PULSE screens (web view).
+final class Core: NSObject, WKScriptMessageHandler {
+    static let shared = Core()
+    static let refreshID = "com.pulse.refresh"
+
+    let strap = StrapManager()
+    let health = HealthManager()
+    weak var web: WKWebView?
+    private var pageReady = false
+    private var pendingDays = Set<String>()
+    private var pendingGlucose: [[Double]] = []
+    private var uploadWork: DispatchWorkItem?
+
+    private let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    private var stateURL: URL { docs.appendingPathComponent("pulse-state.json") }
+    private var hubURL: String { UserDefaults.standard.string(forKey: "hubURL") ?? "" }
+    private var hubCode: String { UserDefaults.standard.string(forKey: "hubCode") ?? "" }
+
+    func start() {
+        pendingDays = Set(UserDefaults.standard.stringArray(forKey: "pendingDays") ?? [])
+        strap.onStatus = { [weak self] s in self?.send(["type": "strapStatus", "status": s]) }
+        strap.onDaysChanged = { [weak self] keys in
+            guard let self else { return }
+            self.pendingDays.formUnion(keys); self.savePending(); self.pushDays()
+        }
+        strap.onLive = { [weak self] bpm, rr in self?.send(["type": "live", "bpm": bpm, "rr": rr]) }
+        health.onGlucose = { [weak self] rows in
+            guard let self else { return }
+            self.pendingGlucose.append(contentsOf: rows); self.pushGlucose()
+        }
+        strap.start()
+        health.start()
+    }
+
+    // MARK: background refresh
+
+    func registerBackground() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Core.refreshID, using: nil) { task in
+            Core.shared.handleRefresh(task as! BGAppRefreshTask)
+        }
+    }
+
+    func scheduleRefresh() {
+        let r = BGAppRefreshTaskRequest(identifier: Core.refreshID)
+        r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(r)
+    }
+
+    private func handleRefresh(_ task: BGAppRefreshTask) {
+        scheduleRefresh()
+        let group = DispatchGroup()
+        group.enter(); strap.syncNow(manual: false) { group.leave() }
+        group.enter(); health.fetch { group.leave() }
+        task.expirationHandler = { task.setTaskCompleted(success: false) }
+        group.notify(queue: .main) { [weak self] in
+            self?.uploadToHub { task.setTaskCompleted(success: true) }
+        }
+    }
+
+    // MARK: state saved by the page
+
+    func injectedStateScript() -> String {
+        var js = "window.__PULSE_NATIVE__=true;"
+        if let d = try? Data(contentsOf: stateURL), let s = String(data: d, encoding: .utf8) {
+            js += "window.__PULSE_STATE__=" + s.replacingOccurrences(of: "</", with: "<\\/") + ";"
+        }
+        return js
+    }
+
+    private func saveState(_ json: String) {
+        try? json.data(using: .utf8)?.write(to: stateURL, options: .atomic)
+        uploadWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.uploadToHub(nil) }
+        uploadWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
+    }
+
+    // MARK: page bridge
+
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let body = m.body as? [String: Any], let type = body["type"] as? String else { return }
+        switch type {
+        case "ready":
+            pageReady = true
+            send(["type": "strapStatus", "status": strap.status()])
+            send(["type": "hub", "url": hubURL, "code": hubCode, "health": health.status])
+            pushDays(); pushGlucose()
+        case "save":
+            if let json = body["json"] as? String { saveState(json) }
+        case "ackDays":
+            if let keys = body["days"] as? [String] { pendingDays.subtract(keys); savePending() }
+        case "syncStrap": strap.syncNow(manual: true)
+        case "pairStrap": strap.forgetAndScan()
+        case "live": strap.setLive((body["on"] as? Bool) ?? false)
+        case "rewind":
+            UserDefaults.standard.set((body["pages"] as? Int) ?? 0, forKey: "rewindPages")
+            strap.syncNow(manual: true)
+        case "resendStrap":
+            pendingDays.formUnion(strap.store.allKeys()); savePending(); pushDays()
+        case "syncHealth": health.resetAndFetchAll()
+        case "hub":
+            UserDefaults.standard.set((body["url"] as? String ?? "").trimmingCharacters(in: .whitespaces), forKey: "hubURL")
+            UserDefaults.standard.set((body["code"] as? String ?? "").trimmingCharacters(in: .whitespaces), forKey: "hubCode")
+            uploadToHub(nil)
+        case "uploadNow": uploadToHub(nil)
+        case "share": share()
+        default: break
+        }
+    }
+
+    private func savePending() { UserDefaults.standard.set(Array(pendingDays), forKey: "pendingDays") }
+
+    private func pushDays() {
+        guard pageReady, !pendingDays.isEmpty else { return }
+        var days: [String: Any] = [:]
+        for k in pendingDays.sorted().suffix(40) { if let d = strap.store.load(k) { days[k] = d } }
+        send(["type": "strapDays", "days": days])
+    }
+
+    private func pushGlucose() {
+        guard pageReady, !pendingGlucose.isEmpty else { return }
+        let rows = pendingGlucose; pendingGlucose = []
+        send(["type": "glucose", "readings": rows])
+    }
+
+    func send(_ obj: [String: Any]) {
+        guard let web, pageReady || obj["type"] as? String == "strapStatus",
+              let data = try? JSONSerialization.data(withJSONObject: obj),
+              let s = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.pulseNative&&window.pulseNative.receive(\(s))", completionHandler: nil)
+    }
+
+    // MARK: PC hub (same Wi-Fi, or anywhere through Tailscale)
+
+    func uploadToHub(_ done: (() -> Void)?) {
+        guard !hubURL.isEmpty, let url = URL(string: hubURL.hasSuffix("/") ? hubURL + "upload" : hubURL + "/upload"),
+              let body = try? Data(contentsOf: stateURL) else { done?(); return }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(hubCode, forHTTPHeaderField: "X-Pulse-Code")
+        req.httpBody = body
+        let bg = UIApplication.shared.beginBackgroundTask(withName: "pulse-upload", expirationHandler: nil)
+        URLSession.shared.dataTask(with: req) { [weak self] _, resp, err in
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            DispatchQueue.main.async {
+                self?.send(["type": "hubResult", "ok": code == 200, "code": code, "error": err?.localizedDescription ?? "", "at": Date().timeIntervalSince1970 * 1000])
+                UIApplication.shared.endBackgroundTask(bg)
+                done?()
+            }
+        }.resume()
+    }
+
+    private func share() {
+        guard FileManager.default.fileExists(atPath: stateURL.path) else { return }
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-backup-\(f.string(from: Date())).json")
+        guard let raw = try? Data(contentsOf: stateURL),
+              let state = try? JSONSerialization.jsonObject(with: raw),
+              let wrapped = try? JSONSerialization.data(withJSONObject: ["pulse": 1, "exported": Date().description, "data": state]) else { return }
+        try? wrapped.write(to: out, options: .atomic)
+        let vc = UIActivityViewController(activityItems: [out], applicationActivities: nil)
+        let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        vc.popoverPresentationController?.sourceView = root?.view
+        root?.present(vc, animated: true)
+    }
+}

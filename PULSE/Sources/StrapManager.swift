@@ -1,0 +1,358 @@
+import CoreBluetooth
+import Foundation
+import UIKit
+
+/// Keeps a Bluetooth link to the WHOOP strap, pulls its history and streams live heart rate.
+final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    enum State: String { case off, scanning, connecting, connected, syncing, idle }
+
+    var onStatus: (([String: Any]) -> Void)?
+    var onDaysChanged: (([String]) -> Void)?
+    var onLive: ((Int, [Int]) -> Void)?
+
+    private var central: CBCentralManager!
+    private var peripheral: CBPeripheral?
+    private var cmdChar: CBCharacteristic?
+    private var gen: Gen = .g5
+    private var notifyPending = 0
+    private var buf: [UInt8] = []
+    private var seq: UInt8 = 57
+    private var syncState = "idle"
+    private var page: UInt32 = 0
+    private var bursts = 0
+    private var badCRC = 0
+    private var kinds: [UInt8: Int] = [:]
+    private var lastRx = Date()
+    private var watchdog: Timer?
+    private var periodic: Timer?
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    private var syncCompletions: [() -> Void] = []
+    private(set) var state: State = .off { didSet { publish() } }
+    private var message = ""
+    private var battery: Int?
+    private var liveOn = false
+    let store = DayStore()
+    private var rawFile: FileHandle?
+    private lazy var rawDir: URL = {
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("raw", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    private func openRaw() {
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
+        let url = rawDir.appendingPathComponent("raw-\(f.string(from: Date()))-\(gen.rawValue).log")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        rawFile = try? FileHandle(forWritingTo: url)
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: rawDir.path)) ?? []).sorted()
+        for old in files.dropLast(10) { try? FileManager.default.removeItem(at: rawDir.appendingPathComponent(old)) }
+    }
+
+    private func logRaw(_ b: [UInt8]) {
+        guard let h = rawFile else { return }
+        let line = String(format: "%.3f ", Date().timeIntervalSince1970) + b.map { String(format: "%02x", $0) }.joined() + "\n"
+        if let d = line.data(using: .utf8) { h.write(d) }
+    }
+
+    private let defaults = UserDefaults.standard
+    private var savedID: UUID? {
+        get { defaults.string(forKey: "strapID").flatMap(UUID.init(uuidString:)) }
+        set { defaults.set(newValue?.uuidString, forKey: "strapID") }
+    }
+    var lastSync: Date? {
+        get { defaults.object(forKey: "lastSync") as? Date }
+        set { defaults.set(newValue, forKey: "lastSync") }
+    }
+    private var rewind: UInt32 { UInt32(max(0, defaults.integer(forKey: "rewindPages"))) }
+
+    private var services: [CBUUID] { [CBUUID(string: WhoopProtocol.g4Service), CBUUID(string: WhoopProtocol.g5Service)] }
+
+    func start() {
+        central = CBCentralManager(delegate: self, queue: .main,
+                                   options: [CBCentralManagerOptionRestoreIdentifierKey: "pulse.central",
+                                             CBCentralManagerOptionShowPowerAlertKey: true])
+        periodic = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.syncNow(manual: false) }
+    }
+
+    func status() -> [String: Any] {
+        var s: [String: Any] = ["state": state.rawValue, "message": message, "gen": gen == .g4 ? "WHOOP 4.0" : "WHOOP 5.0 / MG",
+                                "name": peripheral?.name ?? "", "bursts": bursts, "badCRC": badCRC,
+                                "readings": store.readingsThisSync, "live": liveOn,
+                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " ")]
+        if let b = battery { s["battery"] = b }
+        if let l = lastSync { s["lastSync"] = l.timeIntervalSince1970 * 1000 }
+        return s
+    }
+
+    private func publish() { onStatus?(status()) }
+    private func say(_ m: String) { message = m; publish(); NSLog("PULSE strap: %@", m) }
+
+    // MARK: connection
+
+    func forgetAndScan() {
+        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        peripheral = nil; savedID = nil
+        connectBest()
+    }
+
+    private func connectBest() {
+        guard central.state == .poweredOn else { return }
+        if let id = savedID, let p = central.retrievePeripherals(withIdentifiers: [id]).first {
+            connect(p); return
+        }
+        if let p = central.retrieveConnectedPeripherals(withServices: services).first {
+            connect(p); return
+        }
+        state = .scanning
+        say("Looking for your strap. Keep it close and make sure no other app is using it.")
+        central.scanForPeripherals(withServices: services, options: nil)
+    }
+
+    private func connect(_ p: CBPeripheral) {
+        peripheral = p; p.delegate = self
+        state = .connecting; say("Connecting to \(p.name ?? "strap")…")
+        central.connect(p, options: nil)
+    }
+
+    func centralManagerDidUpdateState(_ c: CBCentralManager) {
+        switch c.state {
+        case .poweredOn:
+            if let p = peripheral {
+                if p.state == .connected { p.delegate = self; p.discoverServices(nil) } else { connect(p) }
+            } else { connectBest() }
+        case .unauthorized: state = .off; say("Bluetooth permission is off. Allow it for PULSE in iPhone Settings.")
+        case .poweredOff: state = .off; say("Bluetooth is off.")
+        default: break
+        }
+    }
+
+    func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        if let ps = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral], let p = ps.first {
+            peripheral = p; p.delegate = self
+        }
+    }
+
+    func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        c.stopScan(); connect(p)
+    }
+
+    func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        savedID = p.identifier
+        state = .connected; say("Connected. Setting up…")
+        p.discoverServices(nil)
+    }
+
+    func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        say("Could not connect: \(error?.localizedDescription ?? "unknown"). Retrying…")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.central.connect(p, options: nil) }
+    }
+
+    func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        cmdChar = nil; buf = []
+        if syncState != "idle" { finishSync("strap disconnected") }
+        state = .connecting; say("Strap out of range. Reconnecting automatically…")
+        c.connect(p, options: nil) // stays pending until the strap is back, also in the background
+    }
+
+    // MARK: discovery
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        for s in p.services ?? [] {
+            let id = s.uuid.uuidString.lowercased()
+            if id == WhoopProtocol.g4Service { gen = .g4; p.discoverCharacteristics(nil, for: s) }
+            else if id == WhoopProtocol.g5Service { gen = .g5; p.discoverCharacteristics(nil, for: s) }
+            else if s.uuid == CBUUID(string: "180F") || s.uuid == CBUUID(string: "180D") { p.discoverCharacteristics(nil, for: s) }
+        }
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
+        let sid = s.uuid.uuidString.lowercased()
+        if s.uuid == CBUUID(string: "180F") {
+            for c in s.characteristics ?? [] where c.uuid == CBUUID(string: "2A19") { p.readValue(for: c); p.setNotifyValue(true, for: c) }
+            return
+        }
+        if s.uuid == CBUUID(string: "180D") {
+            for c in s.characteristics ?? [] where c.uuid == CBUUID(string: "2A37") { p.setNotifyValue(true, for: c) }
+            return
+        }
+        guard sid == WhoopProtocol.g4Service || sid == WhoopProtocol.g5Service else { return }
+        notifyPending = 0
+        for c in s.characteristics ?? [] {
+            let u = c.uuid.uuidString.lowercased()
+            if u == WhoopProtocol.charUUID(gen, 2) { cmdChar = c }
+            if [3, 4, 5, 7].map({ WhoopProtocol.charUUID(gen, $0) }).contains(u) {
+                notifyPending += 1; p.setNotifyValue(true, for: c)
+            }
+        }
+        if notifyPending == 0 { afterNotify() }
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        guard c.service?.uuid.uuidString.lowercased() == WhoopProtocol.charUUID(gen, 1) else { return }
+        notifyPending -= 1
+        if notifyPending == 0 { afterNotify() }
+    }
+
+    private func afterNotify() {
+        write(WhoopProtocol.hello(gen))
+        state = .idle
+        say("Ready.")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            if self.liveOn { self.enableLive() }
+            if (self.lastSync.map { Date().timeIntervalSince($0) > 10 * 60 } ?? true) { self.syncNow(manual: false) }
+        }
+    }
+
+    // MARK: writing
+
+    private func write(_ bytes: [UInt8]) {
+        guard let p = peripheral, let c = cmdChar else { return }
+        let type: CBCharacteristicWriteType = c.properties.contains(.write) ? .withResponse : .withoutResponse
+        p.writeValue(Data(bytes), for: c, type: type)
+    }
+
+    private func cmd(_ cmd: UInt8, _ data: [UInt8] = []) {
+        seq = seq &+ 1
+        write(WhoopProtocol.command(gen, seq: seq, cmd: cmd, data: data))
+    }
+
+    // MARK: history sync
+
+    func syncNow(manual: Bool, completion: (() -> Void)? = nil) {
+        if let completion { syncCompletions.append(completion) }
+        guard let current = peripheral, current.state == .connected, cmdChar != nil else {
+            if manual { say(peripheral == nil ? "No strap paired yet." : "Waiting for the strap to connect…") }
+            if peripheral == nil || p_disconnected() { connectBest() }
+            runCompletions(); return
+        }
+        guard syncState == "idle" else { return }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "pulse-sync") { [weak self] in self?.finishSync("iOS paused the sync") }
+        syncState = "range"; bursts = 0; badCRC = 0; kinds = [:]; page = 0
+        store.resetSyncCounter()
+        openRaw()
+        state = .syncing; say("Syncing history…")
+        lastRx = Date()
+        cmd(WhoopProtocol.cmdGetDataRange, gen == .g4 ? [0] : [])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.syncState == "range" { self?.startTransfer() }
+        }
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if Date().timeIntervalSince(self.lastRx) > 30 { self.finishSync("no more data from the strap") }
+        }
+    }
+
+    private func p_disconnected() -> Bool { peripheral?.state != .connected }
+
+    private func startTransfer() {
+        guard syncState == "range" else { return }
+        syncState = "transfer"
+        cmd(WhoopProtocol.cmdSendHistory, gen == .g4 ? [0] : [])
+    }
+
+    private func finishSync(_ why: String) {
+        guard syncState != "idle" else { return }
+        syncState = "idle"
+        watchdog?.invalidate(); watchdog = nil
+        try? rawFile?.close(); rawFile = nil
+        let n = store.readingsThisSync
+        let changed = store.flush()
+        lastSync = Date()
+        state = .idle
+        say(n > 0 ? "Synced \(n) readings (\(why))." : "Up to date (\(why)).")
+        NSLog("PULSE sync done: %@ bursts=%ld badCRC=%ld kinds=%@", why, bursts, badCRC, kinds.description)
+        if !changed.isEmpty { onDaysChanged?(changed) }
+        runCompletions()
+        if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
+    }
+
+    private func runCompletions() {
+        let c = syncCompletions; syncCompletions = []
+        c.forEach { $0() }
+    }
+
+    private func onPayload(_ p: [UInt8], ok: Bool) {
+        if !ok { badCRC += 1 }
+        guard let t = p.first else { return }
+        switch t {
+        case 0x24 where p.count >= 5:
+            let c = p[2], res = p[4]
+            if c == WhoopProtocol.cmdGetDataRange && syncState == "range" {
+                if gen == .g4 && p.count >= 14 {
+                    let last = WhoopProtocol.u32(p, 10)
+                    page = last >= rewind ? last &+ 1 &- rewind : 0
+                }
+                if res == 2 && gen == .g5 { return }
+                startTransfer()
+            } else if c == WhoopProtocol.cmdSendHistory && syncState == "transfer" && gen == .g4 {
+                cmd(WhoopProtocol.cmdHistoryResult, WhoopProtocol.pagePayload(page))
+            }
+        case 0x2f:
+            kinds[p[1], default: 0] += 1
+            if let r = WhoopProtocol.decodeRecord(p) { store.add(r) }
+            if store.readingsThisSync % 600 == 0 && store.readingsThisSync > 0 { say("Syncing… \(store.readingsThisSync) readings") }
+        case 0x31, 0x38:
+            guard p.count >= 3 else { return }
+            let kind = t == 0x38 && p.count >= 4 ? WhoopProtocol.u16(p, 2) : Int(p[2])
+            if kind == 2 {
+                bursts += 1
+                if bursts > 6000 { finishSync("safety stop"); return }
+                if gen == .g4 { page &+= 1; cmd(WhoopProtocol.cmdHistoryResult, WhoopProtocol.pagePayload(page)) }
+                else if p.count >= 21 { cmd(WhoopProtocol.cmdHistoryResult, [UInt8(1)] + Array(p[13..<21])) }
+            } else if kind == 3 {
+                finishSync("strap says all history sent")
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: live heart rate
+
+    func setLive(_ on: Bool) {
+        liveOn = on
+        if on { enableLive() }
+        publish()
+    }
+
+    private func enableLive() {
+        guard cmdChar != nil else { return }
+        if gen == .g4 {
+            cmd(WhoopProtocol.cmdHRBroadcast, [1])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.peripheral?.discoverServices([CBUUID(string: "180D")]) }
+        } else {
+            cmd(WhoopProtocol.cmdEnableOptical, [1, 1])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.cmd(WhoopProtocol.cmdToggleOptical, [1, 1]) }
+        }
+    }
+
+    // MARK: notifications
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        guard let data = c.value else { return }
+        let b = [UInt8](data)
+        if c.uuid == CBUUID(string: "2A19"), let v = b.first { battery = Int(v); publish(); return }
+        if c.uuid == CBUUID(string: "2A37"), b.count >= 2 {
+            let flags = b[0]; var i = 1
+            let bpm = flags & 1 != 0 && b.count >= 3 ? WhoopProtocol.u16(b, 1) : Int(b[1])
+            i += flags & 1 != 0 ? 2 : 1
+            if flags & 8 != 0 { i += 2 }
+            var rr: [Int] = []
+            if flags & 16 != 0 { while i + 1 < b.count { rr.append(Int(Double(WhoopProtocol.u16(b, i)) / 1024 * 1000)); i += 2 } }
+            if liveOn { onLive?(bpm, rr) }
+            return
+        }
+        lastRx = Date()
+        logRaw(b)
+        if b.first == 0x10 && buf.isEmpty && b.count >= 4 {
+            let bpm = Int((Double(WhoopProtocol.u16(b, 2)) / 10).rounded())
+            if liveOn && bpm > 25 && bpm < 230 { onLive?(bpm, []) }
+            return
+        }
+        let (frames, rest) = WhoopProtocol.splitFrames(gen, buf + b)
+        buf = rest.count > 8192 ? [] : rest
+        for f in frames { onPayload(f.payload, ok: f.ok) }
+    }
+}
