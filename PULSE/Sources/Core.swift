@@ -33,8 +33,10 @@ final class Core: NSObject, WKScriptMessageHandler {
             guard let self else { return }
             self.pendingGlucose.append(contentsOf: rows); self.pushGlucose()
         }
+        health.onWorkouts = { [weak self] items in self?.send(["type": "healthWorkouts", "items": items]) }
+        health.onSteps = { [weak self] days in self?.send(["type": "steps", "days": days]) }
+        health.onStatus = { [weak self] s in self?.send(["type": "healthStatus", "status": s]) }
         strap.start()
-        health.start()
     }
 
     // MARK: background refresh
@@ -55,7 +57,7 @@ final class Core: NSObject, WKScriptMessageHandler {
         scheduleRefresh()
         let group = DispatchGroup()
         group.enter(); strap.syncNow(manual: false) { group.leave() }
-        group.enter(); health.fetch { group.leave() }
+        group.enter(); health.fetchAll { group.leave() }
         task.expirationHandler = { task.setTaskCompleted(success: false) }
         group.notify(queue: .main) { [weak self] in
             self?.uploadToHub { task.setTaskCompleted(success: true) }
@@ -88,8 +90,10 @@ final class Core: NSObject, WKScriptMessageHandler {
         case "ready":
             pageReady = true
             send(["type": "strapStatus", "status": strap.status()])
-            send(["type": "hub", "url": hubURL, "code": hubCode, "health": health.status])
+            send(["type": "hub", "url": hubURL, "code": hubCode])
+            send(["type": "healthStatus", "status": health.status()])
             pushDays(); pushGlucose()
+            health.connect()
         case "save":
             if let json = body["json"] as? String { saveState(json) }
         case "ackDays":
@@ -102,7 +106,12 @@ final class Core: NSObject, WKScriptMessageHandler {
             strap.syncNow(manual: true)
         case "resendStrap":
             pendingDays.formUnion(strap.store.allKeys()); savePending(); pushDays()
-        case "syncHealth": health.resetAndFetchAll()
+        case "syncHealth", "connectHealth": health.connect(force: true)
+        case "openSettings":
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+        case "haptic":
+            let style: UIImpactFeedbackGenerator.FeedbackStyle = (body["style"] as? String) == "heavy" ? .heavy : (body["style"] as? String) == "light" ? .light : .medium
+            UIImpactFeedbackGenerator(style: style).impactOccurred()
         case "hub":
             UserDefaults.standard.set((body["url"] as? String ?? "").trimmingCharacters(in: .whitespaces), forKey: "hubURL")
             UserDefaults.standard.set((body["code"] as? String ?? "").trimmingCharacters(in: .whitespaces), forKey: "hubCode")

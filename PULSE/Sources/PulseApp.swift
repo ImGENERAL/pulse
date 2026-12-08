@@ -10,10 +10,12 @@ struct PulseApp: App {
     var body: some Scene {
         WindowGroup {
             PulseWebView()
+                .ignoresSafeArea()
                 .background(Color(red: 0.04, green: 0.05, blue: 0.07).ignoresSafeArea())
+                .preferredColorScheme(.dark)
         }
         .onChange(of: phase) { p in
-            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.fetch() }
+            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect() }
             if p == .background { Core.shared.scheduleRefresh() }
         }
     }
@@ -28,6 +30,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 struct PulseWebView: UIViewRepresentable {
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { nil }
+        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { scrollView.pinchGestureRecognizer?.isEnabled = false }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> WKWebView {
         let ucc = WKUserContentController()
         ucc.add(Core.shared, name: "pulse")
@@ -40,6 +48,13 @@ struct PulseWebView: UIViewRepresentable {
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         if #available(iOS 16.4, *) { web.isInspectable = true }
+        web.scrollView.delegate = context.coordinator
+        web.scrollView.minimumZoomScale = 1
+        web.scrollView.maximumZoomScale = 1
+        web.scrollView.bouncesZoom = false
+        web.scrollView.pinchGestureRecognizer?.isEnabled = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.allowsLinkPreview = false
         Core.shared.web = web
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Web") {
             web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
