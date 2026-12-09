@@ -28,6 +28,8 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var rxBytes = 0
     private var diag: [String] = []
     private var firstError = ""
+    private var bondRetries = 0
+    private var retryItem: DispatchWorkItem?
     private lazy var diagURL: URL = rawDir.appendingPathComponent("zz-diagnostics.txt")
     private func note(_ t: String) {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
@@ -40,7 +42,25 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         let ns = e as NSError
         note("ERROR \(what): \(ns.domain) \(ns.code) \(ns.localizedDescription)")
         if firstError.isEmpty { firstError = "\(what): \(ns.localizedDescription) (code \(ns.code))" }
+        if ns.domain == CBATTErrorDomain && (ns.code == 5 || ns.code == 15) { scheduleBondRetry() }
         publish()
+    }
+
+    /// WHOOP 5.0 / MG only answers a securely paired phone. Keep retrying so the pairing can finish
+    /// once the strap is in pairing mode and the iPhone's pairing request is accepted.
+    private func scheduleBondRetry() {
+        retryItem?.cancel()
+        guard bondRetries < 60, let p = peripheral else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, let p = self.peripheral, p.state == .connected else { return }
+            self.bondRetries += 1
+            self.note("retry \(self.bondRetries): asking the strap again")
+            self.firstError = ""; self.cmdChar = nil
+            p.discoverServices(nil)
+        }
+        retryItem = item
+        say("Waiting for secure pairing. Tap the strap until its lights flash blue, and accept the iPhone pairing request.")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: item)
     }
     private var watchdog: Timer?
     private var periodic: Timer?
@@ -164,6 +184,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         savedID = p.identifier
         note("connected to \(p.name ?? "?")")
+        bondRetries = 0
         state = .connected; say("Connected. Setting up…")
         p.discoverServices(nil)
     }
@@ -224,6 +245,8 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
 
     private func afterNotify() {
+        if let r = retryItem, !r.isCancelled, !firstError.isEmpty { return }
+        if firstError.isEmpty { bondRetries = 0; retryItem?.cancel(); retryItem = nil }
         write(WhoopProtocol.hello(gen))
         state = .idle
         say("Ready.")
