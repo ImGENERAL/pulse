@@ -96,6 +96,7 @@ final class Core: NSObject, WKScriptMessageHandler {
             send(["type": "healthStatus", "status": health.status()])
             pushDays(); pushGlucose()
             scanInbox()
+            pullQuickLogs()
             health.connect()
         case "save":
             if let json = body["json"] as? String { saveState(json) }
@@ -124,6 +125,14 @@ final class Core: NSObject, WKScriptMessageHandler {
         case "uploadNow": uploadToHub(nil)
         case "share": share()
         case "shareRaw": shareRaw()
+        case "widget": if let j = body["json"] as? String { Extras.saveWidget(j) }
+        case "schedule":
+            let items = (body["items"] as? [[String: Any]]) ?? []
+            Extras.askNotifications { [weak self] st in
+                self?.send(["type": "notifStatus", "status": st])
+                if st == "on" { Extras.schedule(items) }
+            }
+        case "openClock": if let u = URL(string: "clock-alarm://") { UIApplication.shared.open(u) }
         default: break
         }
     }
@@ -135,6 +144,12 @@ final class Core: NSObject, WKScriptMessageHandler {
         var days: [String: Any] = [:]
         for k in pendingDays.sorted().suffix(40) { if let d = strap.store.load(k) { days[k] = d } }
         send(["type": "strapDays", "days": days])
+    }
+
+    func pullQuickLogs() {
+        guard pageReady else { return }
+        let items = Extras.takeQuickLogs()
+        if !items.isEmpty { send(["type": "quickLogs", "items": items]) }
     }
 
     func scanInbox() {

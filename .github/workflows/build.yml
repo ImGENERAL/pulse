@@ -26,7 +26,9 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PULSE.app Payload/
+          for x in Payload/PULSE.app/PlugIns/*.appex; do [ -d "$x" ] && codesign -f -s - --entitlements PULSE/Widget/Widget.entitlements "$x"; done
           codesign -f -s - --entitlements PULSE/PULSE.entitlements Payload/PULSE.app
+          ls Payload/PULSE.app/PlugIns || true
           zip -qry PULSE-unsigned.ipa Payload
           ls -la PULSE-unsigned.ipa
       - uses: actions/upload-artifact@v4

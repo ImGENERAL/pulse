@@ -18,6 +18,11 @@ targets:
         type: folder
         buildPhase: resources
       - path: PULSE/Assets.xcassets
+      - path: PULSE/Resources
+        buildPhase: resources
+    dependencies:
+      - target: PULSEWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pulse.app
@@ -49,4 +54,30 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         UIFileSharingEnabled: true
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [pulse]
         LSSupportsOpeningDocumentsInPlace: true
+  PULSEWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: PULSE/Widget
+        excludes: ["*.entitlements"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pulse.app.widgets
+        PRODUCT_NAME: PULSEWidgets
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: PULSE/Widget/Widget.entitlements
+        INFOPLIST_FILE: PULSE/Widget/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+    info:
+      path: PULSE/Widget/Info.plist
+      properties:
+        CFBundleDisplayName: PULSE
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

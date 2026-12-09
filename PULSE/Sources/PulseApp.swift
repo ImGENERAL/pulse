@@ -13,9 +13,13 @@ struct PulseApp: App {
                 .ignoresSafeArea()
                 .background(Color(red: 0.04, green: 0.05, blue: 0.07).ignoresSafeArea())
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    let v = url.host ?? "home"
+                    if v.allSatisfy({ $0.isLetter }) { Core.shared.web?.evaluateJavaScript("typeof go==='function'&&go('\(v)')", completionHandler: nil) }
+                }
         }
         .onChange(of: phase) { p in
-            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect(); Core.shared.scanInbox() }
+            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect(); Core.shared.scanInbox(); Core.shared.pullQuickLogs() }
             if p == .background { Core.shared.scheduleRefresh() }
         }
     }

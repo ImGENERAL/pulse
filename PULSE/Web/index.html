@@ -75,6 +75,7 @@ svg text{font:11px Inter,sans-serif;fill:var(--mut)}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:var(--card2);color:var(--mut);white-space:nowrap}
 .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .chips::-webkit-scrollbar{display:none}
+.plan-tl{display:flex;justify-content:space-between;margin-top:16px;position:relative}.plan-tl:before{content:'';position:absolute;left:8%;right:8%;top:5px;height:2px;background:var(--line)}.plan-tl div{display:flex;flex-direction:column;align-items:center;gap:3px;position:relative}.plan-tl i{width:12px;height:12px;border-radius:50%;display:block}.plan-tl b{font-size:17px}
 .chip{flex:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:9px 14px;font-size:14px;font-weight:600;color:var(--ink)}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn{border:0;border-radius:14px;padding:13px 18px;font-weight:700;background:var(--ink);color:var(--bg);min-height:48px}
@@ -160,6 +161,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 4px;b
     <section class="view" id="v-trends"></section>
     <section class="view" id="v-live"></section>
     <section class="view" id="v-coach"></section>
+    <section class="view" id="v-plan"></section>
     <section class="view" id="v-data"></section>
   </main>
 </div>
@@ -378,10 +380,11 @@ const isOfficial=d=>d&&d.src==='whoop'&&fin(d.rec);
 const gH=k=>{const d=S.days[k];const v=d?.shrv??d?.hrv;return v>0?Math.log(v):null},gR=k=>S.days[k]?.srhr??S.days[k]?.rhr??null,gSP=k=>S.days[k]?.sp??null;
 function fitModel(){const rows=[];const o=k=>isOfficial(S.days[k])?S.days[k]:null;
  for(const k of dayKeys()){const d=o(k);if(!d||!fin(d.hrv)||!fin(d.rhr)||!fin(d.sp))continue;const zh=zScore(k,x=>o(x)&&o(x).hrv>0?Math.log(o(x).hrv):null),zr=zScore(k,x=>o(x)?.rhr),zs=zScore(k,x=>o(x)?.sp);if(zh==null||zr==null||zs==null)continue;rows.push([1,zh,zr,zs,d.rec])}
- if(rows.length<30)return null;const P=4,XtX=[...Array(P)].map((_,i)=>[...Array(P)].map((_,j)=>rows.reduce((s,r)=>s+r[i]*r[j],0)+(i===j&&i>0?1:0))),Xty=[...Array(P)].map((_,i)=>rows.reduce((s,r)=>s+r[i]*r[4],0));
+ if(rows.length<30)return null;let m=solveModel(rows);if(m&&m.r>0)m=solveModel(rows.map(r=>[r[0],r[1],0,r[3],r[4]]));return m&&m.r2>=.25&&m.h>0&&m.r<=0?m:null}
+function solveModel(rows){const P=4,XtX=[...Array(P)].map((_,i)=>[...Array(P)].map((_,j)=>rows.reduce((s,r)=>s+r[i]*r[j],0)+(i===j&&i>0?1:0))),Xty=[...Array(P)].map((_,i)=>rows.reduce((s,r)=>s+r[i]*r[4],0));
  const A=XtX.map((r,i)=>[...r,Xty[i]]);for(let i=0;i<P;i++){let p=i;for(let j=i+1;j<P;j++)if(Math.abs(A[j][i])>Math.abs(A[p][i]))p=j;[A[i],A[p]]=[A[p],A[i]];if(Math.abs(A[i][i])<1e-9)return null;for(let j=0;j<P;j++){if(j===i)continue;const f=A[j][i]/A[i][i];for(let c=i;c<=P;c++)A[j][c]-=f*A[i][c]}}
  const b=A.map((r,i)=>r[P]/r[i]);const pred=rows.map(r=>b[0]+b[1]*r[1]+b[2]*r[2]+b[3]*r[3]);const my=mean(rows.map(r=>r[4]));const ss=rows.reduce((s,r,i)=>s+(r[4]-pred[i])**2,0),st=rows.reduce((s,r)=>s+(r[4]-my)**2,0);
- const m={a:b[0],h:b[1],r:b[2],s:b[3],n:rows.length,r2:+(1-ss/st).toFixed(2)};return m.r2>=.25&&m.h>0&&m.r<=0?m:null}
+ return {a:b[0],h:b[1],r:Math.min(0,b[2]),s:b[3],n:rows.length,r2:+(1-ss/st).toFixed(2)}}
 const W0={a:54,h:12,r:-6,s:6};
 
 /* ================= analysis per day ================= */
@@ -681,7 +684,6 @@ let toastT=null,toastUndo=null;function toast(msg,undo){const t=$('#toast');t.in
 $('#toast').onclick=e=>{if(e.target.tagName==='BUTTON'&&toastUndo){toastUndo();toastUndo=null;$('#toast').classList.remove('on')}};
 
 /* ================= MORE, TRENDS, LIVE, COACH, DATA ================= */
-function renderMore(){$('#v-more').innerHTML=[['trends','Trends','Any number over weeks and months'],['live','Live heart rate','Watch your heart rate right now'],['coach','AI coach','Ask about your data'],['data','Data & devices','Strap, Apple Health, PC sync, import, settings']].map(([v,n,d])=>`<button class="list-btn" data-go="${v}"><span>${n}<br><small>${d}</small></span><b class="mut">›</b></button>`).join('')+`<p class="small dim" style="margin-top:14px">PULSE talks to your strap using the protocol notes of the open-source Goose project. Not made by WHOOP. Not medical advice.</p>`}
 const TM=[['rec','Recovery','var(--g)',v=>v+'%'],['hrv','HRV','var(--g)',v=>v],['rhr','Resting HR','var(--r)',v=>v],['asl','Sleep','var(--s)',v=>Math.round(v/60)+'h'],['dp','Deep sleep','var(--deep)',v=>Math.round(v)+'m'],['str','Strain','var(--b)',v=>v],['cafBed','Caffeine at bed','var(--caf)',v=>v+'mg'],['gmean','Avg glucose','var(--teal)',v=>gFmt(v)],['gtir','Time in range','var(--teal)',v=>v+'%']];
 let trendM='hrv',trendR=30;
 function renderTrends(){const m=TM.find(x=>x[0]===trendM);const get=k=>trendM==='gmean'?S.glucose[k]?.mean:trendM==='gtir'?S.glucose[k]?.tir:trendM==='hrv'?(S.days[k]?.shrv??S.days[k]?.hrv):trendM==='rhr'?(S.days[k]?.srhr??S.days[k]?.rhr):S.days[k]?.[trendM];
@@ -721,15 +723,6 @@ const TOOLS=[
  {name:'get_workouts',description:'Workouts between dates.',inputSchema:{type:'object',properties:{from:{type:'string'},to:{type:'string'}},required:['from','to']},execute:({from,to})=>S.workouts.filter(w=>w.d>=from&&w.d<=to).slice(0,120).map(w=>({date:w.d,start:timeOf(w.t),type:w.a,min:w.min,strain:w.str,avg:w.avg,max:w.max,source:w.src}))},
  {name:'get_glucose_days',description:'Daily glucose (mg/dL): mean, cv, tir, tbr, tar, night, gmi.',inputSchema:{type:'object',properties:{from:{type:'string'},to:{type:'string'}},required:['from','to']},execute:({from,to})=>Object.keys(S.glucose).sort().filter(k=>k>=from&&k<=to).slice(-120).map(k=>({date:k,...S.glucose[k]}))}];
 function md(t){const lines=esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').split('\n');let o='',ul=false;for(const l of lines){const m=l.match(/^\s*[-•*]\s+(.*)/);if(m){if(!ul){o+='<ul>';ul=true}o+='<li>'+m[1]+'</li>'}else{if(ul){o+='</ul>';ul=false}if(l.trim())o+='<p>'+l.replace(/^#+\s*/,'')+'</p>'}}return o+(ul?'</ul>':'')}
-function renderCoach(){const v=$('#v-coach');if(!SAMPLE){v.innerHTML=`<div class="card"><h3>AI coach</h3><p class="mut" style="font-size:15px">The coach runs inside Claude. ${NATIVE?'Go to Data & devices → Export backup, send the file to the Claude app, then open PULSE there or just ask Claude about it.':'Open PULSE from your Claude chat to use it.'}</p></div>`;return}
- v.innerHTML=`<div class="card"><div class="chat" id="chat"></div><div class="chips" id="chips" style="margin:12px 0"></div><form class="row" id="askF"><input type="text" id="askIn" placeholder="Ask about sleep, recovery, glucose…" style="flex:1" autocomplete="off"><button class="btn">Ask</button></form></div>`;
- const chat=$('#chat');if(!chatMsgs.length){const d=document.createElement('div');d.className='msg a';d.innerHTML=md(S.demo?'Hi! This is sample data right now.':`Hi! I can see ${dayKeys().length} days of your data. What do you want to know?`);chat.appendChild(d)}else for(const m of chatMsgs){const d=document.createElement('div');d.className='msg '+(m.role==='user'?'u':'a');if(m.role==='user')d.textContent=m.content;else d.innerHTML=md(m.content);chat.appendChild(d)}
- const CH=['Why is my recovery low today?','Does late caffeine hurt my sleep?','What raises my night glucose?','When should I go to bed?'];$('#chips').innerHTML=CH.map((c,i)=>`<button class="chip" data-q="${i}">${esc(c)}</button>`).join('');
- $('#chips').onclick=e=>{const b=e.target.closest('[data-q]');if(b)ask(CH[+b.dataset.q])};$('#askF').onsubmit=e=>{e.preventDefault();ask($('#askIn').value)}}
-async function ask(q){if(!q.trim())return;$('#askIn').value='';const chat=$('#chat');const u=document.createElement('div');u.className='msg u';u.textContent=q;chat.appendChild(u);chatMsgs.push({role:'user',content:q});const a=document.createElement('div');a.className='msg a';a.innerHTML='<p class="mut">Thinking…</p>';chat.appendChild(a);a.scrollIntoView({block:'end'});
- const ctx=`${COACH_RULES}\n\nToday is ${today()}. Selected day ${sel}. Latest day values: ${JSON.stringify(S.days[latestDay()]||{})}\n\n`;const msgs=chatMsgs.map((m,i)=>i===0?{role:m.role,content:ctx+m.content}:m);const used=new Set();
- try{const r=await SAMPLE(msgs,{tools:TOOLS.map(t=>({...t,execute:async x=>{used.add(t.name);return t.execute(x||{})}})),cache:false,modelTier:'default',onText:({text})=>{a.innerHTML=md(text)}});a.innerHTML=md(r.text)+(used.size?`<div class="tool">Looked at: ${[...used].join(', ')}</div>`:'');chatMsgs.push({role:'assistant',content:r.text})}
- catch(e){chatMsgs.pop();a.innerHTML=`<p class="mut">${e.code==='rate_limited'?'Too many questions right now. Try again in a minute.':e.code==='not_granted'?'AI access was not allowed.':'The coach could not answer: '+esc(e.message||e)}</p>`}}
 /* data & devices */
 let strapStatus=null,hubInfo={url:'',code:''},hubMsg='';
 function renderData(){const s=strapStatus||{};let h='';
@@ -757,7 +750,7 @@ async function wipe(){if(Date.now()-wipeArm>4000){wipeArm=Date.now();$('#bkMsg')
  for(const k of Object.keys(docsFromState())){await IDB.del(k);if(CDB)try{await CDB.doc(k).delete()}catch(e){}}const cfg=S.cfg;S=blank();S.cfg=cfg;if(NATIVE)post({type:'save',json:nativeState()});lastSaved={};$('#bkMsg').textContent='Erased.';render()}
 
 /* ================= navigation ================= */
-const TABS=['home','sleep','strain','glucose','insights'],SUBS={more:'Settings',trends:'Trends',live:'Live heart rate',coach:'AI coach',data:'Data & devices'};
+const TABS=['home','sleep','strain','glucose','insights'],SUBS={more:'Settings',trends:'Trends',live:'Live heart rate',coach:'AI coach',data:'Data & devices',plan:'Sleep planner & alarm'};
 let view='home';
 function go(v){if(!TABS.includes(v)&&!SUBS[v])v='home';view=v;if(location.hash.slice(1)!==v)history.replaceState(null,'','#'+v);window.scrollTo(0,0);render()}
 function render(){const tab=TABS.includes(view);$$('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+view));$$('#tabs button').forEach(b=>{if(b.dataset.v===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
@@ -766,9 +759,9 @@ function render(){const tab=TABS.includes(view);$$('.view').forEach(s=>s.classLi
  $('#title').firstChild.textContent=tab?titles[view]:SUBS[view];
  $('#subtitle').textContent=tab&&view!=='insights'?(view==='home'?fromKey(sel).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'}):view==='sleep'?'Night before '+dayLabel(sel).toLowerCase():dayLabel(sel)):'';
  $('#nextDay').disabled=sel>=today();$('#demoBar').hidden=!S.demo||!tab;
- ({home:renderHome,sleep:renderSleep,strain:renderStrain,glucose:renderGlucose,insights:renderInsights,more:renderMore,trends:renderTrends,live:renderLive,coach:renderCoach,data:renderData})[view]()}
+ ({home:renderHome,sleep:renderSleep,strain:renderStrain,glucose:renderGlucose,insights:renderInsights,more:renderMore,trends:renderTrends,live:renderLive,coach:renderCoach,data:renderData,plan:renderPlan})[view]()}
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(b){haptic('light');go(b.dataset.v)}};
-$('#moreBtn').onclick=()=>go('more');$('#back').onclick=()=>go(['trends','live','coach','data'].includes(view)?'more':'home');
+$('#moreBtn').onclick=()=>go('more');$('#back').onclick=()=>go(['trends','live','coach','data','plan'].includes(view)?'more':'home');
 $('#prevDay').onclick=()=>{sel=addDays(sel,-1);render()};$('#nextDay').onclick=()=>{if(sel<today()){sel=addDays(sel,1);render()}};
 $('#fab').onclick=openSheet;$('#demoGo').onclick=()=>go('data');
 let tx0=null;document.addEventListener('touchstart',e=>{if(!TABS.includes(view)||view==='insights'||$('#sheet').classList.contains('on'))return;const t=e.touches[0];tx0=[t.clientX,t.clientY,Date.now()]},{passive:true});
@@ -800,6 +793,110 @@ window.pulseNative={receive(m){try{
  else if(m.type==='hubResult'){hubMsg=m.ok?`Sent to your PC at ${timeOf(m.at)}.`:m.code===401?'Wrong code. Copy the code shown on your PC.':`Could not reach your PC${m.error?': '+m.error:''}.`;if(view==='data')renderData()}
 }catch(e){console.warn(e)}}};
 Object.defineProperty(window,'__pulse',{get:()=>({S,analyzeAll,sleepAnalysis,insights,signals,autoWorkouts,restHR,maxHR,dayKeys})});
+/* ================= sleep planner, alarm, Gemini coach, widgets ================= */
+const hhmm=h=>{h=((h%24)+24)%24;const H=Math.floor(h),M=Math.round((h-H)*60);return String(M===60?H+1:H).padStart(2,'0')+':'+String(M%60).padStart(2,'0')};
+const toH=s=>{const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?+m[1]+m[2]/60:null};
+function planDefaults(){const P=S.cfg.plan||={};const g=guidance(latestDay());if(P.wake==null)P.wake=g.wk!=null?hhmm(g.wk):'07:00';
+ for(const [k,v] of Object.entries({alarm:true,wind:true,bedRem:true,cafRem:true,windMin:45,snooze:true,days:[0,1,2,3,4,5,6],mode:'need'}))if(P[k]==null)P[k]=v;return P}
+function sleepPlan(){const P=planDefaults();const k=latestDay(),d=S.days[k]||{};
+ const effs=dayKeys().slice(-14).map(x=>S.days[x]?.eff).filter(fin);const eff=effs.length?median(effs)/100:.88;
+ const need=(d.need||460)+Math.min(60,(d.debt||0)*.5);const inBed=need/Math.max(.75,Math.min(.97,eff));
+ const wake=toH(P.wake)??7;const bed=wake-inBed/60;const wind=bed-P.windMin/60;
+ const now=new Date();const nowH=now.getHours()+now.getMinutes()/60;const bedAbs=(()=>{let b=bed;while(b<nowH-6)b+=24;while(b>nowH+18)b-=24;return b})();
+ const bedT=new Date(now);bedT.setHours(0,0,0,0);bedT.setTime(bedT.getTime()+bedAbs*3600e3);
+ const cafNow=cafAt(Date.now()),cafBed=cafAt(bedT.getTime());
+ // last 95 mg coffee so that bedtime caffeine stays under 50 mg
+ const room=50-cafBed;const cutoff=room<=0?null:new Date(bedT.getTime()-CAF_HALF*Math.log2(95/Math.max(room,1)));
+ const cyc=[];for(let c=4;c<=6;c++){const b=wake-(c*90+15)/60;cyc.push({c,bed:hhmm(b),h:c*1.5})}
+ return {P,need,inBed,eff,wake,bed,wind,bedT,cafNow,cafBed,cutoff,cyc,debt:d.debt||0,rec:d.rec}}
+function nextAt(h,dayOff=0){const t=new Date();t.setHours(0,0,0,0);t.setTime(t.getTime()+(dayOff*24+((h%24)+24)%24)*3600e3);return t}
+function schedulePlan(){if(!NATIVE)return;const p=sleepPlan(),P=p.P,items=[];const now=Date.now();
+ for(let i=0;i<7;i++){const wakeT=nextAt(p.wake,i);if(wakeT.getTime()<now)continue;if(!P.days.includes(wakeT.getDay()))continue;
+  const bedT=new Date(wakeT.getTime()-p.inBed*60000),windT=new Date(bedT.getTime()-P.windMin*60000);
+  if(P.alarm){items.push({id:'alarm'+i,t:wakeT.getTime(),title:'⏰ Time to wake up',body:`Planned wake ${P.wake}. Open PULSE for your recovery.`,alarm:true});
+   if(P.snooze)for(const m of [2,4,6,9])items.push({id:'alarm'+i+'s'+m,t:wakeT.getTime()+m*60000,title:'⏰ Still time to wake up',body:'Get up and get some daylight.',alarm:true})}
+  if(P.bedRem&&bedT.getTime()>now)items.push({id:'bed'+i,t:bedT.getTime(),title:'🌙 Bedtime',body:`Lights out now to get ${Math.floor(p.need/60)}h ${Math.round(p.need%60)}m of sleep before ${P.wake}.`});
+  if(P.wind&&windT.getTime()>now)items.push({id:'wind'+i,t:windT.getTime(),title:'Wind down',body:`Bed in ${P.windMin} min. Screens down, dim lights, cool room.`});}
+ if(P.cafRem&&p.cutoff&&p.cutoff.getTime()>now)items.push({id:'caf',t:p.cutoff.getTime(),title:'☕ Caffeine cutoff',body:'Coffee after this will still be in you at bedtime.'});
+ post({type:'schedule',items})}
+function renderPlan(){const v=$('#v-plan');const p=sleepPlan(),P=p.P;const fmt=d=>d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+ const dn=['S','M','T','W','T','F','S'];
+ const tl=[['Wind down',hhmm(p.wind),'var(--mut)'],['Bedtime',hhmm(p.bed),'var(--s)'],['Wake',P.wake,'var(--y)']];
+ v.innerHTML=`<div class="card"><span class="small mut">Tonight, to wake at ${esc(P.wake)}</span>
+ <div class="row between" style="align-items:flex-end;margin-top:4px"><div><div class="big num" style="color:var(--s)">${hhmm(p.bed)}</div><span class="small mut">go to bed</span></div>
+ <div style="text-align:right"><div style="font-size:26px;font-weight:800">${Math.floor(p.need/60)}h ${Math.round(p.need%60)}m</div><span class="small mut">sleep need${p.debt>20?` (incl. ${Math.round(Math.min(60,p.debt*.5))}m debt)`:''}</span></div></div>
+ <div class="plan-tl">${tl.map(([n,t,c])=>`<div><i style="background:${c}"></i><b>${t}</b><span class="small mut">${n}</span></div>`).join('')}</div>
+ <p class="small mut" style="margin:10px 0 0">In bed ${Math.floor(p.inBed/60)}h ${Math.round(p.inBed%60)}m, because you usually sleep ${Math.round(p.eff*100)}% of the time you are in bed.</p></div>
+ <div class="card"><h3>Wake time</h3><div class="row" style="margin-top:10px"><input type="time" id="plWake" value="${esc(P.wake)}"></div>
+ <div class="row" style="margin-top:10px;gap:6px">${dn.map((x,i)=>`<button class="chip" data-pday="${i}" aria-pressed="${P.days.includes(i)}">${x}</button>`).join('')}</div>
+ <p class="small mut" style="margin:10px 0 0">Or pick a sleep-cycle bedtime: ${p.cyc.map(c=>`<b>${c.bed}</b> (${c.h}h)`).join(' · ')}</p></div>
+ <div class="card"><h3>Caffeine</h3><div class="row between" style="margin-top:8px"><div><div style="font-size:24px;font-weight:800">${Math.round(p.cafNow)} mg</div><span class="small mut">in you now</span></div><div style="text-align:right"><div style="font-size:24px;font-weight:800;color:${p.cafBed>50?'var(--r)':'var(--g)'}">${Math.round(p.cafBed)} mg</div><span class="small mut">left at bedtime</span></div></div>
+ <p style="margin:10px 0 0;font-size:14px">${p.cutoff?(p.cutoff.getTime()<Date.now()?'<b>Past your cutoff.</b> More coffee today will cut into deep sleep.':`Last coffee by <b>${fmt(p.cutoff)}</b> to be under 50 mg at bedtime.`):'<b>Already over 50 mg for bedtime.</b> Skip more caffeine today.'}</p></div>
+ <div class="card"><h3>Reminders & alarm</h3>${[['alarm','Wake-up alarm','Alert at your wake time'],['snooze','Repeat alarm','Again at +2, +4, +6, +9 min'],['wind','Wind-down reminder',`${P.windMin} min before bed`],['bedRem','Bedtime reminder','Lights out time'],['cafRem','Caffeine cutoff','Tells you when to stop coffee']].map(([k,n,d])=>`<label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>${n}<br><small class="mut">${d}</small></span><input type="checkbox" data-pt="${k}" ${P[k]?'checked':''} style="width:24px;height:24px"></label>`).join('')}
+ <label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>Wind-down length</span><select id="plWind" style="width:110px">${[20,30,45,60,90].map(m=>`<option ${m===P.windMin?'selected':''}>${m}</option>`).join('')}</select></label>
+ <p class="small mut" style="margin:6px 0 0">${NATIVE?'The alarm is a loud notification. Keep notifications on for PULSE and the ringer up. For a full-screen alarm, tap below to set it in Clock too.':'Reminders work in the PULSE iPhone app.'}</p>
+ ${NATIVE?`<div class="row" style="margin-top:10px"><button class="btn" data-act="planSave">Save & schedule</button><button class="btn ghost" data-act="openClock">Open Clock</button></div>`:''}</div>`;
+ const upd=()=>{save();schedulePlan();renderPlan()};
+ $('#plWake').onchange=e=>{P.wake=e.target.value;upd()};$('#plWind').onchange=e=>{P.windMin=+e.target.value;upd()};
+ v.querySelectorAll('[data-pt]').forEach(c=>c.onchange=()=>{P[c.dataset.pt]=c.checked;upd()});
+ v.querySelectorAll('[data-pday]').forEach(b=>b.onclick=()=>{const i=+b.dataset.pday;P.days=P.days.includes(i)?P.days.filter(x=>x!==i):[...P.days,i];upd()})}
+
+/* ---------- Gemini ---------- */
+const GEM_BASE='https://generativelanguage.googleapis.com/v1beta';
+let gemModels=null;
+async function gemListModels(){const key=S.cfg.gemKey;if(!key)throw new Error('No API key');const r=await fetch(`${GEM_BASE}/models?pageSize=200`,{headers:{'x-goog-api-key':key}});const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
+ gemModels=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/i.test(m.name)&&!/embedding|image|tts|audio|live|vision/i.test(m.name)).map(m=>({id:m.name.replace('models/',''),name:m.displayName||m.name})).sort((a,b)=>b.id.localeCompare(a.id));return gemModels}
+function gemSchema(s){if(!s)return undefined;const o={type:(s.type||'object').toUpperCase()};if(s.properties&&Object.keys(s.properties).length){o.properties={};for(const [k,v] of Object.entries(s.properties))o.properties[k]=gemSchema(v)}if(s.required)o.required=s.required;if(s.description)o.description=s.description;return o.type==='OBJECT'&&!o.properties?undefined:o}
+async function gemAsk(msgs,sys,used){const key=S.cfg.gemKey,model=S.cfg.gemModel||'gemini-2.5-flash';
+ const contents=msgs.map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}));
+ const tools=[{functionDeclarations:TOOLS.map(t=>{const d={name:t.name,description:t.description};const ps=gemSchema(t.inputSchema);if(ps)d.parameters=ps;return d})}];
+ for(let step=0;step<6;step++){const r=await fetch(`${GEM_BASE}/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents,tools,generationConfig:{temperature:.4}})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error?.message||('HTTP '+r.status));
+  const parts=j.candidates?.[0]?.content?.parts||[];const calls=parts.filter(p=>p.functionCall);
+  if(!calls.length)return parts.filter(p=>p.text).map(p=>p.text).join('').trim()||'(no answer)';
+  contents.push({role:'model',parts});
+  contents.push({role:'user',parts:calls.map(c=>{const t=TOOLS.find(x=>x.name===c.functionCall.name);used.add(c.functionCall.name);let out;try{out=t?t.execute(c.functionCall.args||{}):{error:'unknown tool'}}catch(e){out={error:String(e)}}return {functionResponse:{name:c.functionCall.name,response:{result:out}}}})})}
+ return 'I needed too many steps. Try a simpler question.'}
+const coachEngine=()=>S.cfg.gemKey&&(S.cfg.aiEngine!=='claude'||!SAMPLE)?'gemini':SAMPLE?'claude':null;
+function renderCoach(){const v=$('#v-coach');const eng=coachEngine();
+ const setup=`<div class="card"><div class="ch"><h3>Gemini</h3><span class="pill">${S.cfg.gemKey?'On':'Off'}</span></div>
+  <p class="small mut" style="margin:0 0 10px">Paste a free API key from aistudio.google.com → Get API key. It stays on this device, inside PULSE's saved data.</p>
+  <div class="row"><input type="text" id="gemKey" placeholder="Gemini API key" value="${esc(S.cfg.gemKey||'')}" autocomplete="off" style="flex:1"><button class="btn" data-act="gemSave">Save</button></div>
+  ${S.cfg.gemKey?`<label class="small mut" style="display:block;margin:12px 0 4px">Model</label><div class="row"><select id="gemModel" style="flex:1">${(gemModels||[{id:S.cfg.gemModel||'gemini-2.5-flash',name:S.cfg.gemModel||'gemini-2.5-flash'}]).map(m=>`<option value="${esc(m.id)}" ${m.id===(S.cfg.gemModel||'gemini-2.5-flash')?'selected':''}>${esc(m.name)} (${esc(m.id)})</option>`).join('')}</select><button class="btn ghost" data-act="gemLoad">Load models</button></div><p class="small mut" id="gemMsg" style="margin:8px 0 0">Flash = fast and cheap. Pro = smarter, slower. Flash-Lite = fastest.</p>
+  ${SAMPLE?`<div class="row" style="margin-top:10px">${['gemini','claude'].map(e=>`<button class="chip" data-eng="${e}" aria-pressed="${eng===e}">${e==='gemini'?'Use Gemini':'Use Claude'}</button>`).join('')}</div>`:''}`:''}</div>`;
+ if(!eng){v.innerHTML=setup;bindCoach();return}
+ v.innerHTML=`<div class="card"><div class="ch"><h3>Coach</h3><span class="pill">${eng==='gemini'?esc(S.cfg.gemModel||'gemini-2.5-flash'):'Claude'}</span></div><div class="chat" id="chat"></div><div class="chips" id="chips" style="margin:12px 0"></div><form class="row" id="askF"><input type="text" id="askIn" placeholder="Ask about sleep, recovery, glucose…" style="flex:1" autocomplete="off"><button class="btn">Ask</button></form></div>${setup}`;
+ const chat=$('#chat');if(!chatMsgs.length){const d=document.createElement('div');d.className='msg a';d.innerHTML=md(S.demo?'Hi! This is sample data right now.':`Hi! I can see ${dayKeys().length} days of your data. What do you want to know?`);chat.appendChild(d)}else for(const m of chatMsgs){const d=document.createElement('div');d.className='msg '+(m.role==='user'?'u':'a');if(m.role==='user')d.textContent=m.content;else d.innerHTML=md(m.content);chat.appendChild(d)}
+ const CH=['Why is my recovery low today?','Does late caffeine hurt my sleep?','When should I go to bed tonight?','What raises my night glucose?','Plan my week of training'];$('#chips').innerHTML=CH.map((c,i)=>`<button class="chip" data-q="${i}">${esc(c)}</button>`).join('');
+ $('#chips').onclick=e=>{const b=e.target.closest('[data-q]');if(b)ask(CH[+b.dataset.q])};$('#askF').onsubmit=e=>{e.preventDefault();ask($('#askIn').value)};bindCoach()}
+function bindCoach(){const v=$('#v-coach');
+ v.querySelectorAll('[data-eng]').forEach(b=>b.onclick=()=>{S.cfg.aiEngine=b.dataset.eng;save();renderCoach()});
+ const sel2=$('#gemModel');if(sel2)sel2.onchange=()=>{S.cfg.gemModel=sel2.value;save();renderCoach()}}
+async function gemAction(t){if(t==='gemSave'){S.cfg.gemKey=$('#gemKey').value.trim()||null;save();toast(S.cfg.gemKey?'Gemini key saved':'Gemini off');if(S.cfg.gemKey)try{await gemListModels();if(!S.cfg.gemModel||!gemModels.some(m=>m.id===S.cfg.gemModel))S.cfg.gemModel=(gemModels.find(m=>/flash/.test(m.id)&&!/lite/.test(m.id))||gemModels[0])?.id;save()}catch(e){toast('Key problem: '+e.message)}renderCoach()}
+ else if(t==='gemLoad'){const m=$('#gemMsg');m.textContent='Loading…';try{await gemListModels();renderCoach();$('#gemMsg').textContent=`${gemModels.length} models available.`}catch(e){m.textContent='Could not load: '+e.message}}}
+async function ask(q){if(!q.trim())return;$('#askIn').value='';const chat=$('#chat');const u=document.createElement('div');u.className='msg u';u.textContent=q;chat.appendChild(u);chatMsgs.push({role:'user',content:q});const a=document.createElement('div');a.className='msg a';a.innerHTML='<p class="mut">Thinking…</p>';chat.appendChild(a);a.scrollIntoView({block:'end'});
+ const p=sleepPlan();const ctx=`${COACH_RULES}\n\nToday is ${today()} (${new Date().toTimeString().slice(0,5)} now). Selected day ${sel}. Latest day values: ${JSON.stringify(S.days[latestDay()]||{})}. Tonight's plan: bed ${hhmm(p.bed)}, wake ${p.P.wake}, need ${Math.round(p.need)} min, caffeine now ${Math.round(p.cafNow)} mg.`;const used=new Set();
+ try{let text;if(coachEngine()==='gemini'){text=await gemAsk(chatMsgs,ctx,used)}else{const msgs=chatMsgs.map((m,i)=>i===0?{role:m.role,content:ctx+'\n\n'+m.content}:m);const r=await SAMPLE(msgs,{tools:TOOLS.map(t=>({...t,execute:async x=>{used.add(t.name);return t.execute(x||{})}})),cache:false,modelTier:'default',onText:({text})=>{a.innerHTML=md(text)}});text=r.text}
+  a.innerHTML=md(text)+(used.size?`<div class="tool">Looked at: ${[...used].join(', ')}</div>`:'');chatMsgs.push({role:'assistant',content:text})}
+ catch(e){chatMsgs.pop();a.innerHTML=`<p class="mut">${e.code==='rate_limited'?'Too many questions right now. Try again in a minute.':e.code==='not_granted'?'AI access was not allowed.':'The coach could not answer: '+esc(e.message||e)}</p>`}}
+
+/* ---------- widgets ---------- */
+let lastWidget='';
+function widgetPush(){if(!NATIVE||S.demo)return;const k=latestDay(),d=S.days[k]||{};const p=sleepPlan();
+ const week=[];for(let i=6;i>=0;i--){const x=S.days[addDays(k,-i)];week.push(fin(x?.rec)?Math.round(x.rec):-1)}
+ const gk=Object.keys(S.gcurve).sort().pop();const gc=gk?S.gcurve[gk]:null;let glu=null,gluT=null;if(Array.isArray(gc)&&gc.length){const last=gc[gc.length-1];if(Array.isArray(last)){gluT=last[0];glu=last[1]}}
+ const ins=insights()[0];
+ const w={rec:fin(d.rec)?Math.round(d.rec):null,sleepMin:fin(d.asl)?Math.round(d.asl):null,sp:fin(d.sp)?Math.round(d.sp):null,str:fin(d.str)?+(+d.str).toFixed(1):null,hrv:fin(d.hrv)?Math.round(d.hrv):null,rhr:fin(d.rhr)?Math.round(d.rhr):null,
+  bed:hhmm(p.bed),wake:p.P.wake,needMin:Math.round(p.need),caf:Math.round(p.cafNow),cutoff:p.cutoff?p.cutoff.getTime():null,glu:glu!=null?Math.round(glu):null,gluT,gunit:S.cfg.gunit||'mg',week,insight:ins?ins.t:'',day:k};
+ const s=JSON.stringify(w);if(s===lastWidget)return;lastWidget=s;w.updated=Date.now();post({type:'widget',json:JSON.stringify(w)})}
+const _flush0=flush;flush=async function(){await _flush0();try{widgetPush()}catch(e){}};
+
+/* ---------- menu, actions, native messages ---------- */
+function renderMore(){$('#v-more').innerHTML=[['plan','Sleep planner & alarm','Bedtime, wind-down, caffeine cutoff, wake alarm'],['coach','AI coach','Gemini or Claude, about your own data'],['trends','Trends','Any number over weeks and months'],['live','Live heart rate','Watch your heart rate right now'],['data','Data & devices','Strap, Apple Health, PC sync, import, settings']].map(([v,n,d])=>`<button class="list-btn" data-go="${v}"><span>${n}<br><small>${d}</small></span><b class="mut">›</b></button>`).join('')+`<div class="card" style="margin-top:12px"><h3>Widgets</h3><p class="small mut" style="margin:6px 0 0">Long-press your Home Screen → Edit → Add Widget → PULSE. Small, medium, large and Lock Screen sizes. They update every time PULSE syncs.</p></div><p class="small dim" style="margin-top:14px">PULSE talks to your strap using the protocol notes of the open-source Goose project. Not made by WHOOP. Not medical advice.</p>`}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const t=b.dataset.act;
+ if(t==='gemSave'||t==='gemLoad')gemAction(t);else if(t==='planSave'){schedulePlan();toast('Reminders scheduled')}else if(t==='openClock')post({type:'openClock'})});
+if(window.pulseNative){const _recv=window.pulseNative.receive;window.pulseNative.receive=m=>{if(m&&m.type==='quickLogs'){for(const l of m.items||[])S.logs.push(l);analyzeAll([today()]);save();render();toast(`Added ${m.items.length} log${m.items.length>1?'s':''} from widget`);return}if(m&&m.type==='notifStatus'){S.cfg.notif=m.status;return}_recv(m)}}
+if(NATIVE)setTimeout(()=>{try{if(S.cfg.plan)schedulePlan();widgetPush()}catch(e){}},4000);
 /* ================= sample data (shown until real data arrives, never saved) ================= */
 function demo(){S=blank();S.demo=true;let s=11;const r=()=>(s=s*16807%2147483647)/2147483647;const g=()=>{let u=0;for(let i=0;i<6;i++)u+=r();return u-3};
  const D=35,start=fromKey(addDays(today(),-D)).getTime(),now=Date.now(),N=Math.floor((now-start)/60000);
