@@ -26,6 +26,22 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var lastHist = Date()
     private var syncStart = Date()
     private var rxBytes = 0
+    private var diag: [String] = []
+    private var firstError = ""
+    private lazy var diagURL: URL = rawDir.appendingPathComponent("zz-diagnostics.txt")
+    private func note(_ t: String) {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        let line = "\(f.string(from: Date())) \(t)"
+        diag.append(line); if diag.count > 80 { diag.removeFirst() }
+        try? diag.joined(separator: "\n").write(to: diagURL, atomically: true, encoding: .utf8)
+    }
+    private func fail(_ what: String, _ e: Error?) {
+        guard let e else { return }
+        let ns = e as NSError
+        note("ERROR \(what): \(ns.domain) \(ns.code) \(ns.localizedDescription)")
+        if firstError.isEmpty { firstError = "\(what): \(ns.localizedDescription) (code \(ns.code))" }
+        publish()
+    }
     private var watchdog: Timer?
     private var periodic: Timer?
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
@@ -53,7 +69,8 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     func rawFiles() -> [URL] {
         let files = ((try? FileManager.default.contentsOfDirectory(at: rawDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        return Array(files.suffix(4))
+        let logs = files.filter { $0.lastPathComponent != "zz-diagnostics.txt" }.suffix(3)
+        return Array(logs) + files.filter { $0.lastPathComponent == "zz-diagnostics.txt" }
     }
 
     private func logRaw(_ b: [UInt8]) {
@@ -86,7 +103,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         var s: [String: Any] = ["state": state.rawValue, "message": message, "gen": gen == .g4 ? "WHOOP 4.0" : "WHOOP 5.0 / MG",
                                 "name": peripheral?.name ?? "", "bursts": bursts, "badCRC": badCRC,
                                 "readings": store.readingsThisSync, "live": liveOn,
-                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " ")]
+                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " "), "firstError": firstError, "diag": diag.suffix(8).joined(separator: "\n")]
         if let b = battery { s["battery"] = b }
         if let l = lastSync { s["lastSync"] = l.timeIntervalSince1970 * 1000 }
         return s
@@ -146,6 +163,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         savedID = p.identifier
+        note("connected to \(p.name ?? "?")")
         state = .connected; say("Connected. Setting up…")
         p.discoverServices(nil)
     }
@@ -156,6 +174,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        note("disconnected" + (error.map { ": \(($0 as NSError).localizedDescription)" } ?? ""))
         cmdChar = nil; buf = []
         if syncState != "idle" { finishSync("strap disconnected") }
         state = .connecting; say("Strap out of range. Reconnecting automatically…")
@@ -185,6 +204,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
         guard sid == WhoopProtocol.g4Service || sid == WhoopProtocol.g5Service else { return }
         notifyPending = 0
+        note("service \(sid) chars: " + (s.characteristics ?? []).map { "\($0.uuid.uuidString.prefix(8).lowercased()) props=\($0.properties.rawValue)" }.joined(separator: ", "))
         for c in s.characteristics ?? [] {
             let u = c.uuid.uuidString.lowercased()
             if u == WhoopProtocol.charUUID(gen, 2) { cmdChar = c }
@@ -196,6 +216,8 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        note("notify \(c.uuid.uuidString.prefix(8).lowercased()) -> " + (error == nil ? "ok" : "failed"))
+        fail("subscribe \(c.uuid.uuidString.prefix(8).lowercased())", error)
         guard c.service?.uuid.uuidString.lowercased() == WhoopProtocol.charUUID(gen, 1) else { return }
         notifyPending -= 1
         if notifyPending == 0 { afterNotify() }
@@ -214,9 +236,15 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     // MARK: writing
 
+    func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        note("write \(c.uuid.uuidString.prefix(8).lowercased()) -> " + (error == nil ? "ok" : "failed"))
+        fail("write", error)
+    }
+
     private func write(_ bytes: [UInt8]) {
         guard let p = peripheral, let c = cmdChar else { return }
         let type: CBCharacteristicWriteType = c.properties.contains(.write) ? .withResponse : .withoutResponse
+        note("sending \(bytes.count) bytes \(type == .withResponse ? "with" : "without") response, first bytes " + bytes.prefix(6).map { String(format: "%02x", $0) }.joined())
         p.writeValue(Data(bytes), for: c, type: type)
     }
 
@@ -238,6 +266,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         bgTask = UIApplication.shared.beginBackgroundTask(withName: "pulse-sync") { [weak self] in self?.finishSync("iOS paused the sync") }
         syncState = "range"; bursts = 0; badCRC = 0; kinds = [:]; page = 0
         store.resetSyncCounter()
+        firstError = ""
         openRaw()
         state = .syncing; say("Syncing history…")
         lastRx = Date(); lastHist = Date(); syncStart = Date(); rxBytes = 0
@@ -270,7 +299,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         let changed = store.flush()
         lastSync = Date()
         state = .idle
-        say(n > 0 ? "Synced \(n) readings (\(why))." : "No new readings: \(why). Received \(rxBytes) bytes, \(bursts) blocks, types \(kinds.isEmpty ? "none" : kinds.map { "\($0.key)" }.joined(separator: ",")).")
+        say(n > 0 ? "Synced \(n) readings (\(why))." : "\(firstError.isEmpty ? "" : "Strap refused: " + firstError + ". ")No new readings: \(why). Received \(rxBytes) bytes, \(bursts) blocks, types \(kinds.isEmpty ? "none" : kinds.map { "\($0.key)" }.joined(separator: ",")).")
         NSLog("PULSE sync done: %@ bursts=%ld badCRC=%ld kinds=%@", why, bursts, badCRC, kinds.description)
         if !changed.isEmpty { onDaysChanged?(changed) }
         runCompletions()
