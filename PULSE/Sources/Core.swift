@@ -125,6 +125,9 @@ final class Core: NSObject, WKScriptMessageHandler {
         case "uploadNow": uploadToHub(nil)
         case "share": share()
         case "shareRaw": shareRaw()
+        case "strapAlarm":
+            if let t = body["t"] as? Double { strap.setAlarm(unix: UInt32(t / 1000)) }
+        case "buzzTest": strap.setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 8))
         case "widget": if let j = body["json"] as? String { Extras.saveWidget(j) }
         case "schedule":
             let items = (body["items"] as? [[String: Any]]) ?? []

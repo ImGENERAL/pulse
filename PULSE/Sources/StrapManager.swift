@@ -252,6 +252,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         say("Ready.")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self else { return }
+            self.resendAlarm()
             if self.liveOn { self.enableLive() }
             if (self.lastSync.map { Date().timeIntervalSince($0) > 10 * 60 } ?? true) { self.syncNow(manual: false) }
         }
@@ -341,6 +342,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         switch t {
         case 0x24 where p.count >= 5:
             let c = p[2], res = p[4]
+            if c == 0x42 { note("alarm command answered, result byte \(res)") }
             if c == WhoopProtocol.cmdGetDataRange && syncState == "range" {
                 if gen == .g4 && p.count >= 14 {
                     let last = WhoopProtocol.u32(p, 10)
@@ -369,6 +371,21 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         default:
             break
         }
+    }
+
+    // MARK: wrist alarm (strap vibrates at the set time)
+
+    /// Command 0x42 carries [1, unix time (4 bytes LE), 4 zero bytes]. The strap holds one alarm.
+    func setAlarm(unix: UInt32) {
+        defaults.set(Double(unix), forKey: "pendingAlarm")
+        guard cmdChar != nil, peripheral?.state == .connected else { note("alarm saved, will send when the strap connects"); return }
+        note("setting strap alarm for \(unix) (in \(Int(Double(unix) - Date().timeIntervalSince1970)) s)")
+        cmd(0x42, [1] + WhoopProtocol.le32(unix) + [0, 0, 0, 0])
+    }
+
+    private func resendAlarm() {
+        let t = defaults.double(forKey: "pendingAlarm")
+        if t > Date().timeIntervalSince1970 + 5 { setAlarm(unix: UInt32(t)) }
     }
 
     // MARK: live heart rate

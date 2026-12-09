@@ -792,12 +792,12 @@ window.pulseNative={receive(m){try{
  else if(m.type==='hub'){hubInfo={url:m.url||'',code:m.code||''}}
  else if(m.type==='hubResult'){hubMsg=m.ok?`Sent to your PC at ${timeOf(m.at)}.`:m.code===401?'Wrong code. Copy the code shown on your PC.':`Could not reach your PC${m.error?': '+m.error:''}.`;if(view==='data')renderData()}
 }catch(e){console.warn(e)}}};
-Object.defineProperty(window,'__pulse',{get:()=>({S,analyzeAll,sleepAnalysis,insights,signals,autoWorkouts,restHR,maxHR,dayKeys})});
+Object.defineProperty(window,'__pulse',{get:()=>({S,analyzeAll,sleepAnalysis,insights,signals,autoWorkouts,restHR,maxHR,dayKeys,nativeState})});
 /* ================= sleep planner, alarm, Gemini coach, widgets ================= */
 const hhmm=h=>{h=((h%24)+24)%24;const H=Math.floor(h),M=Math.round((h-H)*60);return String(M===60?H+1:H).padStart(2,'0')+':'+String(M%60).padStart(2,'0')};
 const toH=s=>{const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?+m[1]+m[2]/60:null};
 function planDefaults(){const P=S.cfg.plan||={};const g=guidance(latestDay());if(P.wake==null)P.wake=g.wk!=null?hhmm(g.wk):'07:00';
- for(const [k,v] of Object.entries({alarm:true,wind:true,bedRem:true,cafRem:true,windMin:45,snooze:true,days:[0,1,2,3,4,5,6],mode:'need'}))if(P[k]==null)P[k]=v;return P}
+ for(const [k,v] of Object.entries({strap:true,alarm:true,wind:true,bedRem:true,cafRem:true,windMin:45,snooze:true,days:[0,1,2,3,4,5,6],mode:'need'}))if(P[k]==null)P[k]=v;return P}
 function sleepPlan(){const P=planDefaults();const k=latestDay(),d=S.days[k]||{};
  const effs=dayKeys().slice(-14).map(x=>S.days[x]?.eff).filter(fin);const eff=effs.length?median(effs)/100:.88;
  const need=(d.need||460)+Math.min(60,(d.debt||0)*.5);const inBed=need/Math.max(.75,Math.min(.97,eff));
@@ -818,7 +818,7 @@ function schedulePlan(){if(!NATIVE)return;const p=sleepPlan(),P=p.P,items=[];con
   if(P.bedRem&&bedT.getTime()>now)items.push({id:'bed'+i,t:bedT.getTime(),title:'🌙 Bedtime',body:`Lights out now to get ${Math.floor(p.need/60)}h ${Math.round(p.need%60)}m of sleep before ${P.wake}.`});
   if(P.wind&&windT.getTime()>now)items.push({id:'wind'+i,t:windT.getTime(),title:'Wind down',body:`Bed in ${P.windMin} min. Screens down, dim lights, cool room.`});}
  if(P.cafRem&&p.cutoff&&p.cutoff.getTime()>now)items.push({id:'caf',t:p.cutoff.getTime(),title:'☕ Caffeine cutoff',body:'Coffee after this will still be in you at bedtime.'});
- post({type:'schedule',items})}
+ post({type:'schedule',items});if(P.alarm&&P.strap){const w=items.filter(x=>/^alarm\d+$/.test(x.id)).sort((a,b)=>a.t-b.t)[0];if(w)post({type:'strapAlarm',t:w.t})}}
 function renderPlan(){const v=$('#v-plan');const p=sleepPlan(),P=p.P;const fmt=d=>d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
  const dn=['S','M','T','W','T','F','S'];
  const tl=[['Wind down',hhmm(p.wind),'var(--mut)'],['Bedtime',hhmm(p.bed),'var(--s)'],['Wake',P.wake,'var(--y)']];
@@ -832,10 +832,10 @@ function renderPlan(){const v=$('#v-plan');const p=sleepPlan(),P=p.P;const fmt=d
  <p class="small mut" style="margin:10px 0 0">Or pick a sleep-cycle bedtime: ${p.cyc.map(c=>`<b>${c.bed}</b> (${c.h}h)`).join(' · ')}</p></div>
  <div class="card"><h3>Caffeine</h3><div class="row between" style="margin-top:8px"><div><div style="font-size:24px;font-weight:800">${Math.round(p.cafNow)} mg</div><span class="small mut">in you now</span></div><div style="text-align:right"><div style="font-size:24px;font-weight:800;color:${p.cafBed>50?'var(--r)':'var(--g)'}">${Math.round(p.cafBed)} mg</div><span class="small mut">left at bedtime</span></div></div>
  <p style="margin:10px 0 0;font-size:14px">${p.cutoff?(p.cutoff.getTime()<Date.now()?'<b>Past your cutoff.</b> More coffee today will cut into deep sleep.':`Last coffee by <b>${fmt(p.cutoff)}</b> to be under 50 mg at bedtime.`):'<b>Already over 50 mg for bedtime.</b> Skip more caffeine today.'}</p></div>
- <div class="card"><h3>Reminders & alarm</h3>${[['alarm','Wake-up alarm','Alert at your wake time'],['snooze','Repeat alarm','Again at +2, +4, +6, +9 min'],['wind','Wind-down reminder',`${P.windMin} min before bed`],['bedRem','Bedtime reminder','Lights out time'],['cafRem','Caffeine cutoff','Tells you when to stop coffee']].map(([k,n,d])=>`<label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>${n}<br><small class="mut">${d}</small></span><input type="checkbox" data-pt="${k}" ${P[k]?'checked':''} style="width:24px;height:24px"></label>`).join('')}
+ <div class="card"><h3>Reminders & alarm</h3>${[['alarm','Wake-up alarm','Alert at your wake time'],['strap','Buzz my strap','Wrist vibration at wake time (WHOOP strap)'],['snooze','Repeat alarm','Again at +2, +4, +6, +9 min'],['wind','Wind-down reminder',`${P.windMin} min before bed`],['bedRem','Bedtime reminder','Lights out time'],['cafRem','Caffeine cutoff','Tells you when to stop coffee']].map(([k,n,d])=>`<label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>${n}<br><small class="mut">${d}</small></span><input type="checkbox" data-pt="${k}" ${P[k]?'checked':''} style="width:24px;height:24px"></label>`).join('')}
  <label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>Wind-down length</span><select id="plWind" style="width:110px">${[20,30,45,60,90].map(m=>`<option ${m===P.windMin?'selected':''}>${m}</option>`).join('')}</select></label>
  <p class="small mut" style="margin:6px 0 0">${NATIVE?'The alarm is a loud notification. Keep notifications on for PULSE and the ringer up. For a full-screen alarm, tap below to set it in Clock too.':'Reminders work in the PULSE iPhone app.'}</p>
- ${NATIVE?`<div class="row" style="margin-top:10px"><button class="btn" data-act="planSave">Save & schedule</button><button class="btn ghost" data-act="openClock">Open Clock</button></div>`:''}</div>`;
+ ${NATIVE?`<div class="row" style="margin-top:10px"><button class="btn" data-act="planSave">Save & schedule</button><button class="btn ghost" data-act="openClock">Open Clock</button></div><div class="row" style="margin-top:10px"><button class="btn ghost" data-act="buzzTest">Test strap buzz (8 s)</button></div><p class="small mut" id="buzzMsg" style="margin:8px 0 0">The strap holds one alarm. It buzzes at the set time even if the phone is away. Tap the strap twice to stop it.</p>`:''}</div>`;
  const upd=()=>{save();schedulePlan();renderPlan()};
  $('#plWake').onchange=e=>{P.wake=e.target.value;upd()};$('#plWind').onchange=e=>{P.windMin=+e.target.value;upd()};
  v.querySelectorAll('[data-pt]').forEach(c=>c.onchange=()=>{P[c.dataset.pt]=c.checked;upd()});
@@ -894,7 +894,7 @@ const _flush0=flush;flush=async function(){await _flush0();try{widgetPush()}catc
 /* ---------- menu, actions, native messages ---------- */
 function renderMore(){$('#v-more').innerHTML=[['plan','Sleep planner & alarm','Bedtime, wind-down, caffeine cutoff, wake alarm'],['coach','AI coach','Gemini or Claude, about your own data'],['trends','Trends','Any number over weeks and months'],['live','Live heart rate','Watch your heart rate right now'],['data','Data & devices','Strap, Apple Health, PC sync, import, settings']].map(([v,n,d])=>`<button class="list-btn" data-go="${v}"><span>${n}<br><small>${d}</small></span><b class="mut">›</b></button>`).join('')+`<div class="card" style="margin-top:12px"><h3>Widgets</h3><p class="small mut" style="margin:6px 0 0">Long-press your Home Screen → Edit → Add Widget → PULSE. Small, medium, large and Lock Screen sizes. They update every time PULSE syncs.</p></div><p class="small dim" style="margin-top:14px">PULSE talks to your strap using the protocol notes of the open-source Goose project. Not made by WHOOP. Not medical advice.</p>`}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const t=b.dataset.act;
- if(t==='gemSave'||t==='gemLoad')gemAction(t);else if(t==='planSave'){schedulePlan();toast('Reminders scheduled')}else if(t==='openClock')post({type:'openClock'})});
+ if(t==='gemSave'||t==='gemLoad')gemAction(t);else if(t==='planSave'){schedulePlan();toast('Reminders scheduled')}else if(t==='openClock')post({type:'openClock'});else if(t==='buzzTest'){post({type:'buzzTest'});toast('Strap should buzz in about 8 seconds')}});
 if(window.pulseNative){const _recv=window.pulseNative.receive;window.pulseNative.receive=m=>{if(m&&m.type==='quickLogs'){for(const l of m.items||[])S.logs.push(l);analyzeAll([today()]);save();render();toast(`Added ${m.items.length} log${m.items.length>1?'s':''} from widget`);return}if(m&&m.type==='notifStatus'){S.cfg.notif=m.status;return}_recv(m)}}
 if(NATIVE)setTimeout(()=>{try{if(S.cfg.plan)schedulePlan();widgetPush()}catch(e){}},4000);
 /* ================= sample data (shown until real data arrives, never saved) ================= */
