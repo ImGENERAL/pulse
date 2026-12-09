@@ -409,6 +409,14 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         case "a": send(68, [], "test A run alarm")
         case "b": send(79, [], "test B haptics pattern")
         case "c": setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 20))
+        case "d":
+            send(11, [], "read strap clock")
+            setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 90))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.send(68, [], "test D ring the set alarm now") }
+        case "e":
+            for (i, arg) in [[UInt8(1)], [0], [2], [1, 1], [3]].enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.5 * Double(i)) { [weak self] in self?.send(79, arg, "test E pattern \(arg)") }
+            }
         case "stop": send(69, [], "disable alarm"); send(122, [], "stop haptics")
         default: send(11, [], "read strap clock")
         }
