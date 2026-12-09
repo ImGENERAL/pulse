@@ -356,8 +356,10 @@ function zonesOf(hrs,rhr,max){const z=[0,0,0,0,0];for(const h of hrs){if(!(h>0))
 function autoWorkouts(k){const iz=S.intraday[k];if(!iz?.hr)return [];const hr=iz.hr,rhr=restHR(k),max=maxHR(),thr=rhr+.45*(max-rhr);
  const sl=sleepAnalysis(k),nx=sleepAnalysis(addDays(k,1));const wake=sl?Math.round((sl.endMs-fromKey(k).getTime())/60000):0;const bed=nx?Math.round((nx.startMs-fromKey(k).getTime())/60000):1440;
  const r3=hr.map((_,i)=>{const w=hr.slice(Math.max(0,i-1),i+2).filter(h=>h>0);return w.length?mean(w):0});
+ const mvr=iz.mv||[],m3=mvr.map((_,i)=>{const w=mvr.slice(Math.max(0,i-1),i+2);return w.length?mean(w):0});while(m3.length<1441)m3.push(0);
+ const mvAwake=mvr.filter((v,i)=>v>0&&i>=wake&&i<bed),mvOn=mvAwake.length>240,mvT=mvOn?Math.max(pct(mvAwake,.85),median(mvAwake)*2.5):Infinity,lowT=rhr+.25*(max-rhr);
  const out=[];let s=-1,gap=0,last=-1;
- for(let i=0;i<=1440;i++){const on=i<1440&&i>=wake&&i<bed&&r3[i]>=thr;if(on){if(s<0)s=i;last=i;gap=0}else if(s>=0){gap++;if(gap>4||i===1440){if(last-s+1>=10){const seg=hr.slice(s,last+1).filter(h=>h>0);const z=zonesOf(seg,rhr,max);const tot=z.reduce((a,b)=>a+b,0)||1;
+ for(let i=0;i<=1440;i++){const on=i<1440&&i>=wake&&i<bed&&(r3[i]>=thr||(mvOn&&r3[i]>=lowT&&m3[i]>=mvT));if(on){if(s<0)s=i;last=i;gap=0}else if(s>=0){gap++;if(gap>5||i===1440){if(last-s+1>=10){const seg=hr.slice(s,last+1).filter(h=>h>0);const z=zonesOf(seg,rhr,max);const tot=z.reduce((a,b)=>a+b,0)||1;
    out.push({t:dayMs(k,s),end:dayMs(k,last+1),d:k,a:'Activity',min:last-s+1,avg:Math.round(mean(seg)),max:Math.max(...seg),str:strainFrom(trimpOf(seg,rhr,max)),z:z.map(x=>Math.round(x/tot*100)),zm:z,src:'auto'})}s=-1;gap=0}}}
  return out}
 function attachWorkouts(k){const autos=autoWorkouts(k);S.workouts=S.workouts.filter(w=>!(w.src==='auto'&&w.d===k));
@@ -797,7 +799,7 @@ window.pulseNative={receive(m){try{
  else if(m.type==='hub'){hubInfo={url:m.url||'',code:m.code||''}}
  else if(m.type==='hubResult'){hubMsg=m.ok?`Sent to your PC at ${timeOf(m.at)}.`:m.code===401?'Wrong code. Copy the code shown on your PC.':`Could not reach your PC${m.error?': '+m.error:''}.`;if(view==='data')renderData()}
 }catch(e){console.warn(e)}}};
-Object.defineProperty(window,'__pulse',{get:()=>({S,analyzeAll,sleepAnalysis,insights,signals})});
+Object.defineProperty(window,'__pulse',{get:()=>({S,analyzeAll,sleepAnalysis,insights,signals,autoWorkouts,restHR,maxHR,dayKeys})});
 /* ================= sample data (shown until real data arrives, never saved) ================= */
 function demo(){S=blank();S.demo=true;let s=11;const r=()=>(s=s*16807%2147483647)/2147483647;const g=()=>{let u=0;for(let i=0;i<6;i++)u+=r();return u-3};
  const D=35,start=fromKey(addDays(today(),-D)).getTime(),now=Date.now(),N=Math.floor((now-start)/60000);
