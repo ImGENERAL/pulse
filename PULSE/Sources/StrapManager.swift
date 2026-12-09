@@ -326,6 +326,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         say(n > 0 ? "Synced \(n) readings (\(why))." : "\(firstError.isEmpty ? "" : "Strap refused: " + firstError + ". ")No new readings: \(why). Received \(rxBytes) bytes, \(bursts) blocks, types \(kinds.isEmpty ? "none" : kinds.map { "\($0.key)" }.joined(separator: ",")).")
         NSLog("PULSE sync done: %@ bursts=%ld badCRC=%ld kinds=%@", why, bursts, badCRC, kinds.description)
         if !changed.isEmpty { onDaysChanged?(changed) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.flushQueued() }
         runCompletions()
         if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
     }
@@ -342,7 +343,9 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         switch t {
         case 0x24 where p.count >= 5:
             let c = p[2], res = p[4]
-            if c == 0x42 { note("alarm command answered, result byte \(res)") }
+            if ![WhoopProtocol.cmdGetDataRange, WhoopProtocol.cmdSendHistory, WhoopProtocol.cmdHistoryResult].contains(c) {
+                note("strap answered command \(c): " + p.prefix(20).map { String(format: "%02x", $0) }.joined())
+            }
             if c == WhoopProtocol.cmdGetDataRange && syncState == "range" {
                 if gen == .g4 && p.count >= 14 {
                     let last = WhoopProtocol.u32(p, 10)
@@ -376,11 +379,39 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     // MARK: wrist alarm (strap vibrates at the set time)
 
     /// Command 0x42 carries [1, unix time (4 bytes LE), 4 zero bytes]. The strap holds one alarm.
+    private var queued: [(UInt8, [UInt8], String)] = []
+
+    /// Commands that must not interleave with a history download wait until it ends.
+    private func send(_ c: UInt8, _ data: [UInt8], _ label: String) {
+        guard cmdChar != nil, peripheral?.state == .connected else { note("\(label): strap not connected, kept for later"); queued.append((c, data, label)); return }
+        if syncState != "idle" { note("\(label): waiting for the sync to finish"); queued.append((c, data, label)); return }
+        note("\(label): sending command \(c)")
+        cmd(c, data)
+    }
+
+    private func flushQueued() {
+        let q = queued; queued = []
+        for (i, x) in q.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 * Double(i)) { [weak self] in self?.send(x.0, x.1, x.2) }
+        }
+    }
+
+    /// SET_ALARM_TIME (66): [1, unix time LE, 4 zero bytes]. The strap holds one alarm.
     func setAlarm(unix: UInt32) {
         defaults.set(Double(unix), forKey: "pendingAlarm")
-        guard cmdChar != nil, peripheral?.state == .connected else { note("alarm saved, will send when the strap connects"); return }
-        note("setting strap alarm for \(unix) (in \(Int(Double(unix) - Date().timeIntervalSince1970)) s)")
-        cmd(0x42, [1] + WhoopProtocol.le32(unix) + [0, 0, 0, 0])
+        queued.removeAll { $0.0 == 66 }
+        send(66, [1] + WhoopProtocol.le32(unix) + [0, 0, 0, 0], "alarm at \(unix) (in \(Int(Double(unix) - Date().timeIntervalSince1970)) s)")
+    }
+
+    /// Buzz tests: a = RUN_ALARM (68) now, b = RUN_HAPTICS_PATTERN (79) now, c = alarm in 20 s, d = read the strap clock.
+    func buzzTest(_ kind: String) {
+        switch kind {
+        case "a": send(68, [], "test A run alarm")
+        case "b": send(79, [], "test B haptics pattern")
+        case "c": setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 20))
+        case "stop": send(69, [], "disable alarm"); send(122, [], "stop haptics")
+        default: send(11, [], "read strap clock")
+        }
     }
 
     private func resendAlarm() {
