@@ -123,6 +123,7 @@ final class Core: NSObject, WKScriptMessageHandler {
             uploadToHub(nil)
         case "uploadNow": uploadToHub(nil)
         case "share": share()
+        case "shareRaw": shareRaw()
         default: break
         }
     }
@@ -174,6 +175,16 @@ final class Core: NSObject, WKScriptMessageHandler {
                 done?()
             }
         }.resume()
+    }
+
+    private func shareRaw() {
+        var items: [Any] = strap.rawFiles()
+        let info = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-strap-status.json")
+        if let d = try? JSONSerialization.data(withJSONObject: strap.status(), options: .prettyPrinted) { try? d.write(to: info); items.append(info) }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        vc.popoverPresentationController?.sourceView = root?.view
+        root?.present(vc, animated: true)
     }
 
     private func share() {

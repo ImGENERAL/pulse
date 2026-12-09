@@ -23,6 +23,9 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var badCRC = 0
     private var kinds: [UInt8: Int] = [:]
     private var lastRx = Date()
+    private var lastHist = Date()
+    private var syncStart = Date()
+    private var rxBytes = 0
     private var watchdog: Timer?
     private var periodic: Timer?
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
@@ -46,6 +49,11 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         rawFile = try? FileHandle(forWritingTo: url)
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: rawDir.path)) ?? []).sorted()
         for old in files.dropLast(10) { try? FileManager.default.removeItem(at: rawDir.appendingPathComponent(old)) }
+    }
+
+    func rawFiles() -> [URL] {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: rawDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return Array(files.suffix(4))
     }
 
     private func logRaw(_ b: [UInt8]) {
@@ -232,7 +240,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         store.resetSyncCounter()
         openRaw()
         state = .syncing; say("Syncing history…")
-        lastRx = Date()
+        lastRx = Date(); lastHist = Date(); syncStart = Date(); rxBytes = 0
         cmd(WhoopProtocol.cmdGetDataRange, gen == .g4 ? [0] : [])
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
             if self?.syncState == "range" { self?.startTransfer() }
@@ -240,7 +248,8 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         watchdog?.invalidate()
         watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if Date().timeIntervalSince(self.lastRx) > 30 { self.finishSync("no more data from the strap") }
+            if Date().timeIntervalSince(self.lastHist) > 25 { self.finishSync(self.bursts == 0 ? "strap sent no history" : "no more data from the strap") }
+            else if Date().timeIntervalSince(self.syncStart) > 600 { self.finishSync("time limit") }
         }
     }
 
@@ -261,7 +270,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         let changed = store.flush()
         lastSync = Date()
         state = .idle
-        say(n > 0 ? "Synced \(n) readings (\(why))." : "Up to date (\(why)).")
+        say(n > 0 ? "Synced \(n) readings (\(why))." : "No new readings: \(why). Received \(rxBytes) bytes, \(bursts) blocks, types \(kinds.isEmpty ? "none" : kinds.map { "\($0.key)" }.joined(separator: ",")).")
         NSLog("PULSE sync done: %@ bursts=%ld badCRC=%ld kinds=%@", why, bursts, badCRC, kinds.description)
         if !changed.isEmpty { onDaysChanged?(changed) }
         runCompletions()
@@ -276,6 +285,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func onPayload(_ p: [UInt8], ok: Bool) {
         if !ok { badCRC += 1 }
         guard let t = p.first else { return }
+        if [0x24, 0x2f, 0x31, 0x38].contains(t) { lastHist = Date() }
         switch t {
         case 0x24 where p.count >= 5:
             let c = p[2], res = p[4]
@@ -345,6 +355,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             return
         }
         lastRx = Date()
+        rxBytes += b.count
         logRaw(b)
         if b.first == 0x10 && buf.isEmpty && b.count >= 4 {
             let bpm = Int((Double(WhoopProtocol.u16(b, 2)) / 10).rounded())
