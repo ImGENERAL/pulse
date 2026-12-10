@@ -19,7 +19,7 @@ struct PulseApp: App {
                 }
         }
         .onChange(of: phase) { p in
-            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect(); Core.shared.scanInbox(); Core.shared.pullQuickLogs() }
+            if p == .active { Core.shared.strap.syncNow(manual: false); Core.shared.health.connect(); Core.shared.scanInbox(); Core.shared.pullQuickLogs(); Core.shared.tick() }
             if p == .background { Core.shared.scheduleRefresh() }
         }
     }

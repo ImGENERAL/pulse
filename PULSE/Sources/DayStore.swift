@@ -8,7 +8,14 @@ final class DayStore {
         var rr = [[Int]](repeating: [], count: 1440)
         var ts = [Double](repeating: 0, count: 1440), tn = [Int](repeating: 0, count: 1440)
         var ms = [Double](repeating: 0, count: 1440), mn = [Int](repeating: 0, count: 1440)
+        var st = [Double](repeating: 0, count: 1440)
+        var ac = [Double](repeating: 0, count: 1440), an = [Int](repeating: 0, count: 1440)
+        var bs = [Double](repeating: 0, count: 1440), bn = [Int](repeating: 0, count: 1440)
+        var dm = [Double](repeating: 0, count: 1440), dn = [Int](repeating: 0, count: 1440)
     }
+    static let fields = ["hr", "rm", "tp", "mv", "st", "ac", "bs", "dm"]
+    private var prevSteps = -1
+    private var prevStepTs: UInt32 = 0
 
     private var acc: [String: Acc] = [:]
     private var prevG: (Float, Float, Float)?
@@ -40,6 +47,17 @@ final class DayStore {
             }
             prevG = g; prevTs = r.ts
         }
+        if let sc = r.steps {
+            if prevSteps >= 0, r.ts > prevStepTs, r.ts - prevStepTs <= 30 {
+                var dlt = sc - prevSteps
+                if dlt < 0 && prevSteps > 60000 { dlt += 65536 }
+                if dlt > 0 && dlt < 60 { a.st[m] += Double(dlt) }
+            }
+            prevSteps = sc; prevStepTs = r.ts
+        }
+        if let x = r.act { a.ac[m] += Double(x); a.an[m] += 1 }
+        if let b = r.band { a.bs[m] += b == 2 ? 1 : 0; a.bn[m] += 1 }
+        if let y = r.dyn { a.dm[m] += Double(y); a.dn[m] += 1 }
         acc[key] = a
         readingsThisSync += 1
     }
@@ -60,14 +78,17 @@ final class DayStore {
     func flush(replace: Bool = false) -> [String] {
         var changed: [String] = []
         for (key, a) in acc {
-            var day = (replace ? nil : load(key)) ?? ["hr": [Double](repeating: 0, count: 1440), "rm": [Double](repeating: 0, count: 1440),
-                                    "tp": [Double](repeating: 0, count: 1440), "mv": [Double](repeating: 0, count: 1440)]
-            for k in ["hr", "rm", "tp", "mv"] where (day[k]?.count ?? 0) != 1440 { day[k] = [Double](repeating: 0, count: 1440) }
+            var day = (replace ? nil : load(key)) ?? [:]
+            for k in DayStore.fields where (day[k]?.count ?? 0) != 1440 { day[k] = [Double](repeating: 0, count: 1440) }
             for i in 0..<1440 {
                 if a.hn[i] > 0 { day["hr"]![i] = (a.hs[i] / Double(a.hn[i])).rounded() }
                 if let x = DayStore.rmssd(a.rr[i]) { day["rm"]![i] = x.rounded() }
                 if a.tn[i] > 0 { day["tp"]![i] = ((a.ts[i] / Double(a.tn[i])) * 100).rounded() / 100 }
                 if a.mn[i] > 0 { day["mv"]![i] = ((a.ms[i] / Double(a.mn[i])) * 10000).rounded() / 10000 }
+                if a.st[i] > 0 { day["st"]![i] = a.st[i] }
+                if a.an[i] > 0 { day["ac"]![i] = ((a.ac[i] / Double(a.an[i])) * 100).rounded() / 100 }
+                if a.bn[i] > 0 { day["bs"]![i] = ((a.bs[i] / Double(a.bn[i])) * 100).rounded() / 100 }
+                if a.dn[i] > 0 { day["dm"]![i] = ((a.dm[i] / Double(a.dn[i])) * 10000).rounded() / 10000 }
             }
             if let data = try? JSONSerialization.data(withJSONObject: day) {
                 try? data.write(to: dir.appendingPathComponent("\(key).json"), options: .atomic)

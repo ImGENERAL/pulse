@@ -11,6 +11,10 @@ struct StrapRecord {
     let rr: [Int]
     let temp: Double?
     let gravity: (Float, Float, Float)?
+    var steps: Int? = nil      // cumulative step counter (WHOOP 5)
+    var act: Int? = nil        // 0 still, 1 walk, 2 run (WHOOP 5)
+    var dyn: Float? = nil      // gravity-removed acceleration, g (WHOOP 5)
+    var band: Int? = nil       // strap's own state: 0 wake, 1 still, 2 sleep, 3 up (WHOOP 5)
 }
 
 enum WhoopProtocol {
@@ -150,7 +154,11 @@ enum WhoopProtocol {
             let t = Double(u16(p, 65)) / 100
             let t5: Double? = (25...42).contains(t) ? t : nil
             if h == nil && g5 == nil { return nil }
-            return StrapRecord(ts: ts, hr: h, rr: r5, temp: t5, gravity: g5)
+            var rec = StrapRecord(ts: ts, hr: h, rr: r5, temp: t5, gravity: g5)
+            if p.count > 56 { rec.steps = u16(p, 49); rec.act = p[55] <= 2 ? Int(p[55]) : nil }
+            let dy = f32(p, 33); if dy.isFinite && dy >= 0 && dy < 16 { rec.dyn = dy }
+            if p.count > 73 { rec.band = Int((p[73] >> 4) & 3) }
+            return rec
         }
         let d = Array(p[3...])
         var hr: Int?

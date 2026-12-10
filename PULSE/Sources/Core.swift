@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Foundation
 import UIKit
+import UserNotifications
 import WebKit
 
 /// Glue between the strap, Apple Health, saved state, the PC hub and the PULSE screens (web view).
@@ -11,6 +12,9 @@ final class Core: NSObject, WKScriptMessageHandler {
     let strap = StrapManager()
     let health = HealthManager()
     let inbox = GlucoseInbox()
+    let dexcom = DexcomShare()
+    let hevy = HevySync()
+    private var ticker: Timer?
     weak var web: WKWebView?
     private var pageReady = false
     private var pendingDays = Set<String>()
@@ -37,8 +41,34 @@ final class Core: NSObject, WKScriptMessageHandler {
         health.onWorkouts = { [weak self] items in self?.send(["type": "healthWorkouts", "items": items]) }
         health.onSteps = { [weak self] days in self?.send(["type": "steps", "days": days]) }
         health.onStatus = { [weak self] s in self?.send(["type": "healthStatus", "status": s]) }
+        dexcom.onReadings = { [weak self] rows, trend in
+            guard let self else { return }
+            self.pendingGlucose.append(contentsOf: rows); self.pushGlucose()
+            self.send(["type": "glucoseLive", "v": self.dexcom.lastValue, "t": self.dexcom.lastTime, "trend": trend])
+            GlucoseAlerts.check(value: self.dexcom.lastValue, at: self.dexcom.lastTime, trend: trend)
+        }
+        dexcom.onStatus = { [weak self] in self?.sendIntegrations() }
+        hevy.onWorkouts = { [weak self] items in self?.send(["type": "hevyWorkouts", "items": items]) }
+        hevy.onStatus = { [weak self] in self?.sendIntegrations() }
+        strap.onWake = { [weak self] in self?.tick() }
+        ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
         inbox.ensureFolder()
         strap.start()
+    }
+
+    /// Runs every minute while awake and on every strap wake-up in the background.
+    func tick() {
+        let app = UIApplication.shared
+        var bg: UIBackgroundTaskIdentifier = .invalid
+        bg = app.beginBackgroundTask(withName: "pulse.tick") { app.endBackgroundTask(bg); bg = .invalid }
+        dexcom.poll {
+            if bg != .invalid { app.endBackgroundTask(bg); bg = .invalid }
+        }
+        hevy.sync()
+    }
+
+    func sendIntegrations() {
+        send(["type": "integrations", "dexcom": dexcom.status(), "hevy": hevy.status(), "alerts": GlucoseAlerts.cfg])
     }
 
     // MARK: background refresh
@@ -60,6 +90,7 @@ final class Core: NSObject, WKScriptMessageHandler {
         let group = DispatchGroup()
         group.enter(); strap.syncNow(manual: false) { group.leave() }
         group.enter(); health.fetchAll { group.leave() }
+        group.enter(); dexcom.poll(force: true) { group.leave() }
         task.expirationHandler = { task.setTaskCompleted(success: false) }
         group.notify(queue: .main) { [weak self] in
             self?.uploadToHub { task.setTaskCompleted(success: true) }
@@ -95,6 +126,7 @@ final class Core: NSObject, WKScriptMessageHandler {
             send(["type": "hub", "url": hubURL, "code": hubCode])
             send(["type": "healthStatus", "status": health.status()])
             pushDays(); pushGlucose()
+            sendIntegrations(); tick()
             scanInbox()
             pullQuickLogs()
             health.connect()
@@ -109,6 +141,18 @@ final class Core: NSObject, WKScriptMessageHandler {
             UserDefaults.standard.set((body["pages"] as? Int) ?? 0, forKey: "rewindPages")
             strap.syncNow(manual: true)
         case "rebuildStrap": strap.rebuildFromRaw()
+        case "dexcomLogin":
+            dexcom.configure(user: body["user"] as? String ?? "", pass: body["pass"] as? String ?? "", region: body["region"] as? String ?? "ous")
+            sendIntegrations()
+        case "dexcomLogout": dexcom.logout(); sendIntegrations()
+        case "dexcomPoll": dexcom.poll(force: true)
+        case "hevyKey": hevy.setKey(body["key"] as? String); sendIntegrations()
+        case "hevySync": hevy.sync(force: true, pages: (body["pages"] as? Int) ?? 3)
+        case "glucoseAlerts":
+            var c = GlucoseAlerts.cfg
+            for k in ["on", "low", "urgent", "high"] { if let v = body[k] { c[k] = v } }
+            UserDefaults.standard.set(c, forKey: "gAlerts"); sendIntegrations()
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         case "resendStrap":
             pendingDays.formUnion(strap.store.allKeys()); savePending(); pushDays()
         case "syncHealth", "connectHealth": health.connect(force: true); scanInbox()

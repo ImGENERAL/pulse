@@ -8,6 +8,8 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     var onStatus: (([String: Any]) -> Void)?
     var onDaysChanged: (([String]) -> Void)?
+    var onWake: (() -> Void)?
+    private var lastWake = Date.distantPast
     var onLive: ((Int, [Int]) -> Void)?
 
     private var central: CBCentralManager!
@@ -521,6 +523,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             return
         }
         lastRx = Date()
+        if lastRx.timeIntervalSince(lastWake) > 60 { lastWake = lastRx; onWake?() }
         rxBytes += b.count
         logRaw(b)
         if b.first == 0x10 && buf.isEmpty && b.count >= 4 {
