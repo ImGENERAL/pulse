@@ -639,7 +639,7 @@ function renderGlucose(){const v=$('#v-glucose');const k=sel;const gs=S.glucose[
 
 /* ================= INSIGHTS ================= */
 function renderInsights(){const v=$('#v-insights');const L=insights();const sig=L.filter(x=>x.sig.length),wait=L.filter(x=>!x.sig.length);
- let h=`<p class="mut" style="margin:0 0 12px;font-size:15px">PULSE only tests links that have a real reason behind them: late nights, caffeine timing, late workouts, late meals, short sleep and night glucose. Each one is compared with your own normal days.</p>`;
+ let h=`<p class="mut" style="margin:0 0 12px;font-size:15px">PULSE only tests links that have a real reason behind them: late nights, caffeine timing, late workouts, late meals, short sleep, night glucose, stressful days, heavy lifting, night lows and training before lows. Each one is compared with your own normal days.</p>`;
  if(!sig.length)h+=`<div class="card empty">No clear patterns yet. Keep wearing the strap and log caffeine and meals with +. Most insights need about 5 nights with and 5 without.</div>`;
  sig.forEach((x,i)=>{const s=insightSentence(x);const top=x.sig.slice(0,2);
   h+=`<div class="ins"><div class="hd"><div class="ic" style="background:${x.c}22;color:${x.c}">${esc(x.ic)}</div><div style="flex:1"><div class="row between"><h3>${esc(x.t)}</h3><span class="pill" style="color:${conf(s.s.t)===2?'var(--g)':'var(--y)'}">${conf(s.s.t)===2?'Clear':'Likely'}</span></div><p>${esc(x.lab)} · ${s.s.nE} nights</p></div></div>
