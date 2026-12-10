@@ -223,13 +223,16 @@ enum GlucoseAlerts {
         let low = (c["low"] as? NSNumber)?.doubleValue ?? 70
         let urgent = (c["urgent"] as? NSNumber)?.doubleValue ?? 55
         let high = (c["high"] as? NSNumber)?.doubleValue ?? 250
-        let arrow = ["DoubleUp": "⇈", "SingleUp": "↑", "FortyFiveUp": "↗", "Flat": "→", "FortyFiveDown": "↘", "SingleDown": "↓", "DoubleDown": "⇊"][trend] ?? ""
-        let drop20 = ["FortyFiveDown": 30.0, "SingleDown": 50.0, "DoubleDown": 70.0][trend] ?? 0
-        let val = "\(Int(v)) mg/dL \(arrow)"
+        let arrows: [String: String] = ["DoubleUp": "⇈", "SingleUp": "↑", "FortyFiveUp": "↗", "Flat": "→", "FortyFiveDown": "↘", "SingleDown": "↓", "DoubleDown": "⇊"]
+        let drops: [String: Double] = ["FortyFiveDown": 30, "SingleDown": 50, "DoubleDown": 70]
+        let arrow: String = arrows[trend] ?? ""
+        let drop20: Double = drops[trend] ?? 0
+        let val: String = "\(Int(v)) mg/dL \(arrow)"
+        let lowTxt: String = String(Int(low)), highTxt: String = String(Int(high))
         if v <= urgent { fire("urgent", 10, "Urgent low: \(val)", "Take fast sugar now and re-check in 15 minutes.") }
         else if v <= low { fire("low", 20, "Low glucose: \(val)", "Take 15 g of fast carbs, then re-check in 15 minutes.") }
-        else if drop20 > 0 && v - drop20 <= low { fire("predict", 25, "Going low soon: \(val)", "At this speed you could be under \(Int(low)) in about 20 minutes.") }
-        else if v >= high { fire("high", 60, "High glucose: \(val)", "Above \(Int(high)). Water, a walk, and follow your care plan.") }
+        else if drop20 > 0 && v - drop20 <= low { fire("predict", 25, "Going low soon: \(val)", "At this speed you could be under \(lowTxt) in about 20 minutes.") }
+        else if v >= high { fire("high", 60, "High glucose: \(val)", "Above \(highTxt). Water, a walk, and follow your care plan.") }
     }
 
     private static func fire(_ kind: String, _ minutesBetween: Double, _ title: String, _ body: String) {

@@ -76,6 +76,13 @@ svg text{font:11px Inter,sans-serif;fill:var(--mut)}
 .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .chips::-webkit-scrollbar{display:none}
 .plan-tl{display:flex;justify-content:space-between;margin-top:16px;position:relative}.plan-tl:before{content:'';position:absolute;left:8%;right:8%;top:5px;height:2px;background:var(--line)}.plan-tl div{display:flex;flex-direction:column;align-items:center;gap:3px;position:relative}.plan-tl i{width:12px;height:12px;border-radius:50%;display:block}.plan-tl b{font-size:17px}
+.hmgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.hm{background:var(--card2);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}.hm b{font-size:18px}
+.sbadge{width:76px;height:76px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none}.sbadge b{font-size:24px;line-height:1}.sbadge span{font-size:11px;font-weight:700}
+.actrow{display:flex;align-items:center;gap:12px;width:100%;border:0;background:var(--card2);color:inherit;border-radius:14px;padding:10px 12px;margin-top:8px;text-align:left}.aic{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;flex:none}.an{flex:1;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.av{font-weight:800;font-size:17px}.at{text-align:right;line-height:1.3;min-width:46px}
+.gev{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.gev:first-of-type{border-top:0}.gdot{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none}.gic{font-size:18px;width:22px;text-align:center;flex:none}
+.exd{border-top:1px solid var(--line);padding:8px 0}.exd summary{display:flex;justify-content:space-between;gap:10px;cursor:pointer;list-style:none;font-weight:600}.exd summary::-webkit-details-marker{display:none}
+.breathe{position:fixed;inset:0;z-index:90;background:rgba(5,7,12,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}.bcirc{width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,#22c4c9 0%,#3b82f6 70%);opacity:.85;transition:transform 4s ease-in-out;transform:scale(.45)}#bTxt{font-size:26px;font-weight:800;margin:10px 0 0}
+.actrun{border:1px solid rgba(255,77,94,.35)}
 .chip{flex:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:9px 14px;font-size:14px;font-weight:600;color:var(--ink)}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn{border:0;border-radius:14px;padding:13px 18px;font-weight:700;background:var(--ink);color:var(--bg);min-height:48px}
@@ -162,6 +169,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 4px;b
     <section class="view" id="v-live"></section>
     <section class="view" id="v-coach"></section>
     <section class="view" id="v-plan"></section>
+    <section class="view" id="v-stress"></section>
     <section class="view" id="v-data"></section>
   </main>
 </div>
@@ -312,12 +320,12 @@ const dayMs=(k,min)=>fromKey(k).getTime()+min*60000;
 /* ================= sleep: main sleep, stages (estimate), naps ================= */
 function sleepAnalysis(k){const key='sl'+k;if(memo.has(key))return memo.get(key);let res=null;
  const prev=S.intraday[addDays(k,-1)],cur=S.intraday[k];
- if(prev||cur){const N=1200,hr=new Array(N),mv=new Array(N),rm=new Array(N),tp=new Array(N);
-  for(let i=0;i<N;i++){const src=i<360?prev:cur,j=i<360?1080+i:i-360;hr[i]=src?.hr?.[j]||0;mv[i]=src?.mv?.[j]||0;rm[i]=src?.rm?.[j]||0;tp[i]=src?.tp?.[j]||0}
+ if(prev||cur){const N=1200,hr=new Array(N),mv=new Array(N),rm=new Array(N),tp=new Array(N),bs=new Array(N);
+  for(let i=0;i<N;i++){const src=i<360?prev:cur,j=i<360?1080+i:i-360;hr[i]=src?.hr?.[j]||0;mv[i]=src?.mv?.[j]||0;rm[i]=src?.rm?.[j]||0;tp[i]=src?.tp?.[j]||0;bs[i]=src?.bs?.[j]||0}
   const valid=hr.map(h=>h>0);
   if(valid.filter(Boolean).length>=180){
    const hrMed=median(hr.filter(h=>h>0));const mvs=mv.filter(v=>v>0);const hasMv=mvs.length>120;const mvLow=hasMv?Math.max(pct(mvs,.2)*3,pct(mvs,.05)*6):Infinity;
-   const still=hr.map((h,i)=>h>0&&h<=hrMed+2&&mv[i]<=mvLow);
+   const useBs=bs.filter(x=>x>=.5).length>=60;const still=useBs?hr.map((h,i)=>h>0&&bs[i]>=.5):hr.map((h,i)=>h>0&&h<=hrMed+2&&mv[i]<=mvLow);
    const sm=new Array(N);for(let i=0;i<N;i++){let a=0,n=0;for(let j=Math.max(0,i-7);j<=Math.min(N-1,i+7);j++){if(valid[j]){n++;if(still[j])a++}}sm[i]=n>=6&&a/n>=.55}
    const blocks=[];let s=-1,gap=0,last=-1;for(let i=0;i<N;i++){if(sm[i]){if(s<0)s=i;last=i;gap=0}else if(s>=0){gap++;if(gap>25){blocks.push([s,last]);s=-1;gap=0}}}if(s>=0)blocks.push([s,last]);
    const best=blocks.sort((x,y)=>(y[1]-y[0])-(x[1]-x[0]))[0];
@@ -345,7 +353,7 @@ function sleepAnalysis(k){const key='sl'+k;if(memo.has(key))return memo.get(key)
 function napsOf(k){const key='nap'+k;if(memo.has(key))return memo.get(key);const iz=S.intraday[k];const out=[];
  if(iz?.hr){const seg=iz.hr.slice(600,1200),mvs=(iz.mv||[]).slice(600,1200);const v=seg.filter(h=>h>0);
   if(v.length>120){const med=median(v);const mlow=mvs.some(x=>x>0)?pct(mvs.filter(x=>x>0),.25)*1.4:Infinity;
-   const st=seg.map((h,i)=>h>0&&h<=med-6&&(mvs[i]||0)<=mlow);let s=-1,gap=0,last=-1;const bl=[];
+   const bsd=(iz.bs||[]).slice(600,1200),hasBs=(iz.bs||[]).some(x=>x>0);const st=seg.map((h,i)=>h>0&&h<=med-6&&(mvs[i]||0)<=mlow&&(!hasBs||bsd[i]>=.5));let s=-1,gap=0,last=-1;const bl=[];
    for(let i=0;i<st.length;i++){if(st[i]){if(s<0)s=i;last=i;gap=0}else if(s>=0){gap++;if(gap>5){bl.push([s,last]);s=-1;gap=0}}}if(s>=0)bl.push([s,last]);
    for(const [a,b] of bl)if(b-a+1>=20&&b-a+1<=150)out.push({t:dayMs(k,600+a),min:b-a+1})}}
  memo.set(key,out);return out}
@@ -750,7 +758,7 @@ async function wipe(){if(Date.now()-wipeArm>4000){wipeArm=Date.now();$('#bkMsg')
  for(const k of Object.keys(docsFromState())){await IDB.del(k);if(CDB)try{await CDB.doc(k).delete()}catch(e){}}const cfg=S.cfg;S=blank();S.cfg=cfg;if(NATIVE)post({type:'save',json:nativeState()});lastSaved={};$('#bkMsg').textContent='Erased.';render()}
 
 /* ================= navigation ================= */
-const TABS=['home','sleep','strain','glucose','insights'],SUBS={more:'Settings',trends:'Trends',live:'Live heart rate',coach:'AI coach',data:'Data & devices',plan:'Sleep planner & alarm'};
+const TABS=['home','sleep','strain','glucose','insights'],SUBS={more:'Settings',trends:'Trends',live:'Live heart rate',coach:'AI coach',data:'Data & devices',plan:'Sleep planner & alarm',stress:'Stress'};
 let view='home';
 function go(v){if(!TABS.includes(v)&&!SUBS[v])v='home';view=v;if(location.hash.slice(1)!==v)history.replaceState(null,'','#'+v);window.scrollTo(0,0);render()}
 function render(){const tab=TABS.includes(view);$$('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+view));$$('#tabs button').forEach(b=>{if(b.dataset.v===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
@@ -759,7 +767,7 @@ function render(){const tab=TABS.includes(view);$$('.view').forEach(s=>s.classLi
  $('#title').firstChild.textContent=tab?titles[view]:SUBS[view];
  $('#subtitle').textContent=tab&&view!=='insights'?(view==='home'?fromKey(sel).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'}):view==='sleep'?'Night before '+dayLabel(sel).toLowerCase():dayLabel(sel)):'';
  $('#nextDay').disabled=sel>=today();$('#demoBar').hidden=!S.demo||!tab;
- ({home:renderHome,sleep:renderSleep,strain:renderStrain,glucose:renderGlucose,insights:renderInsights,more:renderMore,trends:renderTrends,live:renderLive,coach:renderCoach,data:renderData,plan:renderPlan})[view]()}
+ ({home:renderHome,sleep:renderSleep,strain:renderStrain,glucose:renderGlucose,insights:renderInsights,more:renderMore,trends:renderTrends,live:renderLive,coach:renderCoach,data:renderData,plan:renderPlan,stress:renderStress})[view]()}
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(b){haptic('light');go(b.dataset.v)}};
 $('#moreBtn').onclick=()=>go('more');$('#back').onclick=()=>go(['trends','live','coach','data','plan'].includes(view)?'more':'home');
 $('#prevDay').onclick=()=>{sel=addDays(sel,-1);render()};$('#nextDay').onclick=()=>{if(sel<today()){sel=addDays(sel,1);render()}};
@@ -897,6 +905,226 @@ document.addEventListener('click',e=>{const z=e.target.closest('[data-buzz]');if
  if(t==='gemSave'||t==='gemLoad')gemAction(t);else if(t==='planSave'){schedulePlan();toast('Reminders scheduled')}else if(t==='openClock')post({type:'openClock'});});
 if(window.pulseNative){const _recv=window.pulseNative.receive;window.pulseNative.receive=m=>{if(m&&m.type==='quickLogs'){for(const l of m.items||[])S.logs.push(l);analyzeAll([today()]);save();render();toast(`Added ${m.items.length} log${m.items.length>1?'s':''} from widget`);return}if(m&&m.type==='notifStatus'){S.cfg.notif=m.status;return}_recv(m)}}
 if(NATIVE)setTimeout(()=>{try{if(S.cfg.plan)schedulePlan();widgetPush()}catch(e){}},4000);
+/* ================= PULSE 3: stress, smarter workouts, Hevy, live Dexcom, glucose AI, WHOOP-style home ================= */
+const FIELDS=['hr','rm','tp','mv','st','ac','bs','dm'];
+let integ={dexcom:{},hevy:{},alerts:{on:true,low:70,urgent:55,high:250}};
+
+/* ---------- strap days now carry steps, walk/run, strap sleep flag and motion ---------- */
+strapMerge=function(days){leaveDemo();const touched=[];for(const [k,v] of Object.entries(days||{})){const old=S.intraday[k]||{};const o={};
+  for(const f of FIELDS){const n=v[f]||[],p=old[f]||[];if(!n.length&&!p.length)continue;o[f]=Array.from({length:1440},(_,i)=>(n[i]||0)||(p[i]||0))}
+  S.intraday[k]=o;touched.push(k,addDays(k,1))}
+ const lo=touched.sort()[0];if(lo){const all=[...new Set([...Object.keys(S.intraday),...Object.keys(S.intraday).map(x=>addDays(x,1))])].filter(x=>x>=lo).sort();analyzeAll(all)}
+ for(const k of Object.keys(days||{})){const st=S.intraday[k]?.st;if(st&&st.some(x=>x>0))S.steps[k]=Math.round(st.reduce((a,b)=>a+b,0))}
+ return touched};
+
+/* ---------- workouts ---------- */
+const woEnd=w=>w.end||w.t+(w.min||45)*60000;
+function enrichWorkout(w){const iz=S.intraday[w.d];if(!iz?.hr)return w;const t0=fromKey(w.d).getTime();const a=Math.max(0,Math.floor((w.t-t0)/60000)),b=Math.min(1440,Math.ceil((woEnd(w)-t0)/60000));
+ const seg=iz.hr.slice(a,b).filter(h=>h>0);if(seg.length<5)return w;const rhr=restHR(w.d),max=maxHR();const z=zonesOf(seg,rhr,max);const tot=z.reduce((x,y)=>x+y,0)||1;
+ Object.assign(w,{avg:Math.round(mean(seg)),max:Math.max(...seg),str:strainFrom(trimpOf(seg,rhr,max)),z:z.map(x=>Math.round(x/tot*100)),zm:z});
+ if(iz.st){const s=iz.st.slice(a,b).reduce((x,y)=>x+y,0);if(s>0)w.steps=Math.round(s)}
+ if(!fin(w.kcal)){const kg=S.cfg.kg||75;w.kcal=Math.round(seg.reduce((s,h)=>s+Math.max(1.2,(h-rhr)/(max-rhr)*11)*kg*3.5/200,0))}
+ return w}
+autoWorkouts=function(k){const iz=S.intraday[k];if(!iz?.hr)return [];const hr=iz.hr,rhr=restHR(k),max=maxHR(),thr=rhr+.45*(max-rhr),lowT=rhr+.22*(max-rhr);
+ const sl=sleepAnalysis(k),nx=sleepAnalysis(addDays(k,1));const wake=sl?Math.round((sl.endMs-fromKey(k).getTime())/60000):0;const bed=nx?Math.round((nx.startMs-fromKey(k).getTime())/60000):1440;
+ const avg3=a=>a?a.map((_,i)=>{const w=a.slice(Math.max(0,i-1),i+2).filter(x=>x>0);return w.length?mean(w):0}):null;
+ const r3=avg3(hr),dm=iz.dm&&iz.dm.some(x=>x>0)?iz.dm:null,mvA=dm||iz.mv||[],m3=avg3(mvA)||[],st=iz.st||[],ac=iz.ac||[];
+ const awake=mvA.filter((v,i)=>v>0&&i>=wake&&i<bed),mvOn=awake.length>240,mvT=mvOn?Math.max(pct(awake,.85),median(awake)*2.5):Infinity;
+ const moving=i=>(st[i]||0)>=60||(ac[i]||0)>=.6;
+ const out=[];let s=-1,gap=0,last=-1;
+ for(let i=0;i<=1440;i++){const ok=i<1440&&i>=wake&&i<bed&&hr[i]>0&&(r3[i]>=thr||(r3[i]>=lowT&&(moving(i)||(mvOn&&m3[i]>=mvT))));
+  if(ok){if(s<0)s=i;last=i;gap=0}else if(s>=0){gap++;if(gap>6||i===1440){const L=last-s+1;if(L>=10){
+   const seg=hr.slice(s,last+1).filter(h=>h>0);const steps=st.slice(s,last+1).reduce((a,b)=>a+b,0);const cad=steps/L;const acm=mean(ac.slice(s,last+1).filter(x=>x>=0))||0;
+   const hiHR=seg.filter(h=>h>=thr).length/seg.length;
+   let a='Activity';if(acm>=1.3||cad>=140)a='Running';else if((acm>=.55||cad>=70)&&hiHR<.5)a='Walking';else if(cad<25&&mvOn)a='Strength training';
+   if(a==='Walking'&&L<15){s=-1;gap=0;continue}
+   const z=zonesOf(seg,rhr,max);const tot=z.reduce((x,y)=>x+y,0)||1;
+   out.push({t:dayMs(k,s),end:dayMs(k,last+1),d:k,a,min:L,avg:Math.round(mean(seg)),max:Math.max(...seg),str:strainFrom(trimpOf(seg,rhr,max)),z:z.map(x=>Math.round(x/tot*100)),zm:z,steps:steps?Math.round(steps):undefined,src:'auto'})}s=-1;gap=0}}}
+ return out};
+attachWorkouts=function(k){const autos=autoWorkouts(k);S.workouts=S.workouts.filter(w=>!(w.src==='auto'&&w.d===k));
+ for(const w of S.workouts)if(w.d===k&&w.src!=='whoop')enrichWorkout(w);
+ for(const w of autos){const h=S.workouts.find(x=>x.src!=='auto'&&x.t<w.end&&woEnd(x)>w.t);if(h){if(!fin(h.str))Object.assign(h,{avg:w.avg,max:w.max,str:w.str,z:w.z,zm:w.zm});continue}S.workouts.push(w)}
+ S.workouts.sort((a,b)=>b.t-a.t)};
+
+/* ---------- Hevy ---------- */
+function hevyMerge(items){leaveDemo();const days=new Set();
+ for(const h of items||[]){const t=Date.parse(h.start_time),e=Date.parse(h.end_time);if(!fin(t))continue;const id='hevy:'+h.id;
+  const ex=(h.exercises||[]).map(x=>({n:x.title||'Exercise',sets:(x.sets||[]).map(s=>[s.weight_kg??null,s.reps??null,s.type||'normal',s.duration_seconds??null,s.distance_meters??null])}));
+  let vol=0,sets=0;for(const x of ex)for(const s of x.sets){if(s[2]!=='warmup'){sets++;if(fin(s[0])&&fin(s[1]))vol+=s[0]*s[1]}}
+  const d=dkey(new Date(t));const w={id,t,end:fin(e)?e:t+3600e3,d,a:h.title||'Workout',min:Math.round(((fin(e)?e:t+3600e3)-t)/60000),src:'hevy',ex,vol:Math.round(vol),sets,note:h.description||''};
+  const i=S.workouts.findIndex(x=>x.id===id);if(i>=0)S.workouts[i]=Object.assign(S.workouts[i],w);else S.workouts.push(w);days.add(d)}
+ for(const d of days)if(S.intraday[d])attachWorkouts(d);normalize(S);S.workouts.sort((a,b)=>b.t-a.t);bump();return days.size}
+
+/* ---------- stress monitor (0–3, like WHOOP): heart rate and HRV vs your own calm baseline, only when awake and still ---------- */
+function sleepMask(k){const m=new Uint8Array(1440);const t0=fromKey(k).getTime();for(const sl of [sleepAnalysis(k),sleepAnalysis(addDays(k,1))]){if(!sl)continue;const a=Math.max(0,Math.floor((sl.startMs-t0)/60000)),b=Math.min(1440,Math.ceil((sl.endMs-t0)/60000));for(let i=a;i<b;i++)m[i]=1}
+ for(const n of napsOf(k)){const a=Math.floor((n.t-t0)/60000);for(let i=a;i<Math.min(1440,a+n.min);i++)if(i>=0)m[i]=1}return m}
+function workoutMask(k){const m=new Uint8Array(1440);const t0=fromKey(k).getTime();for(const w of S.workouts){if(w.d!==k&&dkey(new Date(woEnd(w)))!==k)continue;const a=Math.max(0,Math.floor((w.t-t0)/60000)),b=Math.min(1440,Math.ceil((woEnd(w)-t0)/60000)+20);for(let i=a;i<b;i++)m[i]=1}return m}
+function calmMinutes(k){const iz=S.intraday[k];if(!iz?.hr)return null;const sm=sleepMask(k),wm=workoutMask(k);const mv=iz.dm&&iz.dm.some(x=>x>0)?iz.dm:iz.mv||[];const mvs=mv.filter((x,i)=>x>0&&!sm[i]&&!wm[i]);const lim=mvs.length>60?pct(mvs,.6):Infinity;const st=iz.st||[];
+ const idx=[];for(let i=0;i<1440;i++){if(iz.hr[i]>0&&!sm[i]&&!wm[i]&&(mv[i]||0)<=lim&&(st[i]||0)<20)idx.push(i)}return idx}
+function stressBase(k){const key='sb'+k;if(memo.has(key))return memo.get(key);const H=[],R=[];
+ for(let i=1;i<=14;i++){const d=addDays(k,-i),iz=S.intraday[d];const c=calmMinutes(d);if(!c)continue;for(const j of c){H.push(iz.hr[j]);if(iz.rm?.[j]>0)R.push(iz.rm[j])}}
+ if(H.length<300){const iz=S.intraday[k],c=calmMinutes(k);if(c)for(const j of c){H.push(iz.hr[j]);if(iz.rm?.[j]>0)R.push(iz.rm[j])}}
+ let r=null;if(H.length>=120){const hb=pct(H,.35),hs=Math.max(4,(pct(H,.75)-pct(H,.25))/1.35);const rb=R.length>=60?pct(R,.6):null,rs=R.length>=60?Math.max(5,(pct(R,.75)-pct(R,.25))/1.35):null;r={hb,hs,rb,rs,n:H.length}}
+ memo.set(key,r);return r}
+function stressDay(k){const key='sd'+k;if(memo.has(key))return memo.get(key);const iz=S.intraday[k],b=stressBase(k);let res=null;
+ if(iz?.hr&&b){const c=calmMinutes(k)||[];const raw=new Array(1440).fill(null);for(const i of c){const zh=clamp((iz.hr[i]-b.hb)/b.hs,-3,4);const zr=b.rb&&iz.rm?.[i]>0?clamp((b.rb-iz.rm[i])/b.rs,-3,4):null;raw[i]=clamp(.8+.55*zh+(zr!=null?.35*zr:.15*zh),0,3)}
+  const s=new Array(1440).fill(null);for(let i=0;i<1440;i++){if(raw[i]==null)continue;let a=0,n=0;for(let j=Math.max(0,i-4);j<=Math.min(1439,i+4);j++)if(raw[j]!=null){a+=raw[j];n++}s[i]=+(a/n).toFixed(2)}
+  const v=s.filter(x=>x!=null);if(v.length>=30){let lastI=-1;for(let i=1439;i>=0;i--)if(s[i]!=null){lastI=i;break}
+   let pk=-1,pv=-1;for(let i=0;i<1440;i++){if(s[i]==null)continue;let a=0,n=0;for(let j=i;j<Math.min(1440,i+30);j++)if(s[j]!=null){a+=s[j];n++}if(n>=15&&a/n>pv){pv=a/n;pk=i}}
+   res={s,mean:+mean(v).toFixed(2),hi:v.filter(x=>x>=2).length,mid:v.filter(x=>x>=1&&x<2).length,lo:v.filter(x=>x<1).length,n:v.length,last:lastI>=0?{min:lastI,v:s[lastI]}:null,peak:pk>=0?{min:pk,v:+pv.toFixed(2)}:null}}}
+ memo.set(key,res);return res}
+const stressLab=v=>!fin(v)?'—':v>=2?'High':v>=1?'Medium':'Low';
+const stressCol=v=>!fin(v)?'var(--mut)':v>=2?'#ff8a4c':v>=1?'#f5b81c':'#22c4c9';
+OUT.stress={n:'Daytime stress',u:'',up:0,g:k=>S.days[k]?.stress};
+OUT.gtbr={n:'Time low',u:'%',up:0,g:k=>S.glucose[k]?.tbr};
+const _analyzeDay0=analyzeDay;analyzeDay=function(k,W){const d=_analyzeDay0(k,W);const sd=stressDay(k);if(sd){d.stress=sd.mean;d.stressHi=sd.hi}else{delete d.stress;delete d.stressHi}
+ const hv=S.workouts.filter(w=>w.src==='hevy'&&w.d===k);if(hv.length)d.liftVol=hv.reduce((a,w)=>a+(w.vol||0),0);else delete d.liftVol;
+ const ev=glucoseEvents(k);d.gLows=ev.filter(e=>e.type==='low').length||undefined;d.gNightLow=ev.some(e=>e.type==='low'&&e.night)?1:(S.gcurve[k]?0:undefined);return d};
+
+/* ---------- glucose AI: lows, highs, fast changes, causes, patterns, predicted low ---------- */
+function glucoseEvents(k){const key='ge'+k;if(memo.has(key))return memo.get(key);const c=S.gcurve[k];const out=[];
+ if(c){const run=(test,minLen,make)=>{let s=-1;for(let i=0;i<=288;i++){const v=i<288?c[i]:0;const on=v>0&&test(v);if(on&&s<0)s=i;if(!on&&s>=0){const seg=c.slice(s,i).filter(x=>x>0);if(i-s>=minLen)out.push(make(s,i,seg));s=-1}}};
+  run(v=>v<70,3,(a,b,seg)=>{const lo=Math.min(...seg);return {type:'low',a:a*5,b:b*5,v:lo,lvl:lo<54?2:1,night:a*5<360}});
+  run(v=>v>180,6,(a,b,seg)=>{const hi=Math.max(...seg);return {type:'high',a:a*5,b:b*5,v:hi,lvl:hi>250?2:1,night:a*5<360}});
+  for(let i=1;i<288;i++){if(!(c[i]>0&&c[i-1]>0))continue;const dlt=c[i]-c[i-1];if(Math.abs(dlt)>=15){const last=out.filter(e=>e.type==='fast').pop();if(last&&i*5-last.b<30){last.b=i*5;continue}out.push({type:'fast',a:(i-1)*5,b:i*5,v:c[i],dir:dlt>0?1:-1,rate:+(dlt/5).toFixed(1)})}}
+  for(const e of out)e.why=glucoseCauses(k,e);out.sort((x,y)=>x.a-y.a)}
+ memo.set(key,out);return out}
+function glucoseCauses(k,e){const t=dayMs(k,e.a);const why=[];const near=(arr,before,after=0)=>arr.filter(x=>x.t>=t-before&&x.t<=t+after);
+ const meals=near(S.logs.filter(l=>l.k==='meal'||l.k==='late_meal'||l.k==='sugar'),3*3600e3,15*60000);const wos=S.workouts.filter(w=>woEnd(w)<=t+10*60000&&woEnd(w)>=t-12*3600e3);
+ const sl=sleepAnalysis(k);const asleep=sl&&t>=sl.startMs&&t<=sl.endMs;const sick=near(S.logs.filter(l=>l.k==='sick'),24*3600e3).length;const stress=near(S.logs.filter(l=>l.k==='stress'),3*3600e3).length;
+ const fasting=near(S.logs.filter(l=>l.k==='fasting'),16*3600e3).length;const caf=near(S.logs.filter(l=>l.k==='caffeine'),2*3600e3).length;
+ const prevSleep=S.days[k]?.asl;const gm=glucoseMeals(k).find(m=>Math.abs(m.min-e.a)<=150&&m.min<=e.a+30);
+ if(e.type==='low'||(e.type==='fast'&&e.dir<0)){if(wos.length){const w=wos[0];why.push(`${Math.round((t-woEnd(w))/3600e3*10)/10} h after ${w.a.toLowerCase()} (strain ${fmt(w.str,1)})`)}if(asleep)why.push('while asleep (nocturnal low)');if(fasting)why.push('during a fast');if(meals.length===0&&!asleep)why.push('no food logged in the 3 h before');if(sick)why.push('you logged feeling sick')}
+ if(e.type==='high'||(e.type==='fast'&&e.dir>0)){if(meals.length)why.push(meals.map(l=>logLabel(l)).slice(0,2).join(', ')+' before it');else if(gm)why.push('looks like food (fast rise, not logged)');if(e.a>=180&&e.a<=480&&!meals.length)why.push('early morning rise (dawn effect)');if(fin(prevSleep)&&prevSleep<360)why.push(`short sleep last night (${hm(prevSleep)})`);if(stress)why.push('you logged stress');if(sick)why.push('you logged feeling sick');if(caf)why.push('caffeine shortly before');
+  const sd=stressDay(k);if(sd){const sv=sd.s.slice(Math.max(0,e.a-60),e.a).filter(x=>x!=null);if(sv.length>=10&&mean(sv)>=2)why.push('body stress was high before it')}}
+ return why}
+function glucosePatterns(endK){const key='gp'+endK;if(memo.has(key))return memo.get(key);const ks=[...Array(14)].map((_,i)=>addDays(endK,-i)).filter(k=>S.gcurve[k]);const out=[];
+ if(ks.length>=3){let dawn=0,dn=0;for(const k of ks){const c=S.gcurve[k];const a=c.slice(36,48).filter(x=>x>0),b=c.slice(72,84).filter(x=>x>0);if(a.length>=6&&b.length>=6){dn++;const meals=S.logs.some(l=>(l.k==='meal'||l.k==='sugar')&&l.t>=dayMs(k,180)&&l.t<=dayMs(k,420));if(!meals&&mean(b)-mean(a)>=20)dawn++}}
+  if(dn>=3&&dawn/dn>=.4)out.push({ic:'☀',t:'Dawn effect',d:`Glucose rose 20+ ${gUnit()==='mmol/L'?'(1.1 mmol/L)':'mg/dL'} between 3 and 7 AM on ${dawn} of ${dn} mornings without food. Morning hormones cause this.`,lvl:'info'});
+  const lows=ks.flatMap(k=>glucoseEvents(k).filter(e=>e.type==='low').map(e=>({k,e})));const nl=lows.filter(x=>x.e.night).length;
+  if(nl)out.push({ic:'☾',t:`${nl} night low${nl>1?'s':''} in ${ks.length} days`,d:'Lows while you sleep are easy to miss and lower recovery. Check evening food, late exercise and doses with your care team.',lvl:'warn'});
+  const pw=lows.filter(x=>x.e.why.some(w=>w.includes(' after '))).length;if(pw)out.push({ic:'⚡',t:`${pw} low${pw>1?'s':''} after exercise`,d:'Muscles keep pulling sugar from your blood for up to 12 h after training. A snack with carbs and protein after workouts helps.',lvl:'warn'});
+  const hrs=new Array(24).fill(0).map(()=>[]);for(const k of ks){const c=S.gcurve[k];c.forEach((v,i)=>{if(v>0)hrs[Math.floor(i/12)].push(v)})}const prof=hrs.map(a=>a.length>=6?mean(a):null);const top=prof.reduce((b,v,i)=>v!=null&&(b<0||v>prof[b])?i:b,-1);
+  if(top>=0&&prof[top]>160)out.push({ic:'⌚',t:`Highest around ${clockTxt(top+.5)}`,d:`Your average at that hour is ${gFmt(prof[top])} ${gUnit()}. Look at what you usually eat or do 1–2 h before.`,lvl:'info'});
+  const rises=ks.flatMap(k=>glucoseMeals(k));if(rises.length>=4)out.push({ic:'▲',t:`Meals raise you by ${gFmt(mean(rises.map(r=>r.rise)))} on average`,d:`${rises.filter(r=>r.rise>=60).length} of ${rises.length} rises were 60+ mg/dL. Protein or fibre first and a 10-minute walk after eating flatten spikes.`,lvl:rises.filter(r=>r.rise>=60).length/rises.length>.4?'warn':'info'});
+  const cvs=ks.map(k=>S.glucose[k]?.cv).filter(fin);if(cvs.length>=3&&mean(cvs)>36)out.push({ic:'~',t:`Swings are large (CV ${fmt(mean(cvs),0)}%)`,d:'Above 36% means unstable glucose. Regular meal times and fewer fast carbs help.',lvl:'warn'})}
+ memo.set(key,out);return out}
+function liveGlucose(){const L=S.cfg.glive;let v=null,t=null,tr='';if(L&&Date.now()-L.t<45*60000){v=L.v;t=L.t;tr=L.trend||''}
+ else{const k=Object.keys(S.gcurve).sort().pop();if(k){const c=S.gcurve[k];for(let i=287;i>=0;i--)if(c[i]>0){v=c[i];t=dayMs(k,i*5);break}}}
+ if(v==null)return null;
+ const k=dkey(new Date(t)),c=S.gcurve[k]||[],i=Math.floor((new Date(t).getHours()*60+new Date(t).getMinutes())/5);const prev=[c[i-3],c[i-2],c[i-1]].filter(x=>x>0);
+ let rate=null;if(prev.length>=2){rate=(v-prev[0])/((prev.length)*5)}const mapR={DoubleUp:3.5,SingleUp:2.5,FortyFiveUp:1.5,Flat:0,FortyFiveDown:-1.5,SingleDown:-2.5,DoubleDown:-3.5};if(tr in mapR)rate=mapR[tr];
+ const arrow=tr?({DoubleUp:'⇈',SingleUp:'↑',FortyFiveUp:'↗',Flat:'→',FortyFiveDown:'↘',SingleDown:'↓',DoubleDown:'⇊'}[tr]||''):rate==null?'':rate>=2?'↑':rate>=1?'↗':rate<=-2?'↓':rate<=-1?'↘':'→';
+ const lowT=integ.alerts?.low||70;const in20=rate!=null?v+rate*20:null;const pred=in20!=null&&v>lowT&&in20<=lowT;const predHigh=in20!=null&&v<=180&&in20>180;
+ return {v,t,arrow,rate,in20,pred,predHigh,age:Math.round((Date.now()-t)/60000),live:!!(L&&L.t===t)}}
+
+/* ---------- insight hypotheses that use the new data ---------- */
+HYP.push(
+ {id:'stress_day',t:'Stressful day',c:'#ff8a4c',ic:'!',lab:'90+ minutes of high body stress the day before',why:'High stress keeps your sympathetic nervous system switched on, which often shows up as lower HRV and lighter sleep that night.',outs:['rec','hrv','eff','asl'],e:k=>{const v=S.days[addDays(k,-1)]?.stressHi;return fin(v)?v>=90:null}},
+ {id:'heavy_lift',t:'Heavy lifting day',c:'#6366f1',ic:'L',lab:'Hevy volume in your top quarter the day before',why:'Big lifting sessions damage muscle fibres. Repair costs energy overnight, so recovery often dips the next morning.',outs:['rec','hrv','rhr'],e:k=>{const v=S.days[addDays(k,-1)]?.liftVol;if(!fin(v))return null;const all=Object.values(S.days).map(x=>x.liftVol).filter(fin);return all.length>=6?v>=pct(all,.75):null}},
+ {id:'night_low',t:'Low glucose at night',c:'#ff4d5e',ic:'↓',lab:'Glucose under 70 for 15+ min while asleep',why:'A night low triggers stress hormones (adrenaline, cortisol), which raise heart rate and break up sleep.',outs:['rec','hrv','eff'],e:k=>{const v=S.days[k]?.gNightLow;return v==null?null:v===1}},
+ {id:'wo_low',t:'Training and next-day lows',c:'#f97316',ic:'⚡',lab:'Workout with strain 10+ the day before',why:'After hard training your muscles refill their sugar stores for up to a day, which can push glucose lower.',outs:['gtbr','gmean'],e:k=>{const p=addDays(k,-1);const w=S.workouts.filter(x=>x.d===p&&fin(x.str));if(!S.gcurve[k])return null;return w.some(x=>x.str>=10)}});
+
+/* ---------- AI coach tools ---------- */
+TOOLS.push(
+ {name:'get_glucose_events',description:'Lows (<70), highs (>180), fast changes and their likely causes for a date range (YYYY-MM-DD). Minutes are since local midnight.',inputSchema:{type:'object',properties:{from:{type:'string'},to:{type:'string'}},required:['from','to']},execute:({from,to})=>Object.keys(S.gcurve).filter(k=>k>=from&&k<=to).slice(-30).map(k=>({date:k,summary:S.glucose[k],events:glucoseEvents(k)}))},
+ {name:'get_glucose_patterns',description:'Repeating glucose patterns over the last 14 days (dawn effect, night lows, lows after exercise, highest hour, meal rises, variability) and the current live reading with predicted value in 20 min.',inputSchema:{type:'object',properties:{}},execute:()=>({patterns:glucosePatterns(today()),live:liveGlucose()})},
+ {name:'get_stress',description:'Daytime body stress (0–3, from heart rate and HRV vs calm baseline while awake and still) for a date range: mean, minutes high/medium/low, peak time.',inputSchema:{type:'object',properties:{from:{type:'string'},to:{type:'string'}},required:['from','to']},execute:({from,to})=>Object.keys(S.intraday).filter(k=>k>=from&&k<=to).slice(-30).map(k=>{const s=stressDay(k);return s?{date:k,mean:s.mean,high_min:s.hi,medium_min:s.mid,low_min:s.lo,peak:s.peak&&{time:clockTxt(s.peak.min/60),level:s.peak.v}}:{date:k,none:true}})},
+ {name:'get_workouts',description:'Workouts in a date range with strain, heart rate, steps, and Hevy exercises (sets as [kg, reps, type]).',inputSchema:{type:'object',properties:{from:{type:'string'},to:{type:'string'}},required:['from','to']},execute:({from,to})=>S.workouts.filter(w=>w.d>=from&&w.d<=to).slice(0,40).map(w=>({date:w.d,start:timeOf(w.t),title:w.a,min:w.min,source:w.src,strain:w.str,avg_hr:w.avg,max_hr:w.max,steps:w.steps,volume_kg:w.vol,exercises:w.ex}))});
+
+/* ---------- breathing exercise for stress ---------- */
+function breathe(){const o=document.createElement('div');o.className='breathe';o.innerHTML=`<div class="bcirc"></div><p id="bTxt">Breathe in</p><p class="small mut" id="bCnt">1 minute · box breathing 4-4-4-4</p><button class="btn ghost" id="bStop">Done</button>`;document.body.appendChild(o);
+ const steps=['Breathe in','Hold','Breathe out','Hold'];let i=0,n=0;const c=o.querySelector('.bcirc');const tick=()=>{const s=steps[i%4];o.querySelector('#bTxt').textContent=s;c.style.transform=s==='Breathe in'?'scale(1)':s==='Breathe out'?'scale(.45)':c.style.transform;haptic('light');i++;n+=4;if(n>=64){o.querySelector('#bTxt').textContent='Nice. Notice how you feel.';clearInterval(tm)}};
+ c.style.transform='scale(.45)';const tm=setInterval(tick,4000);setTimeout(tick,50);o.querySelector('#bStop').onclick=()=>{clearInterval(tm);o.remove()}}
+
+/* ---------- start / stop an activity ---------- */
+const ACTS=['Weightlifting','Running','Walking','Cycling','Football','Padel','Swimming','HIIT','Other'];
+function actCard(){const A=S.cfg.act;if(A){const m=Math.floor((Date.now()-A.t)/60000);return `<div class="card actrun"><div class="row between"><div><span class="small mut">In progress</span><h3 style="margin:2px 0 0">● ${esc(A.a)}</h3></div><div style="text-align:right"><div class="num" id="actClock" style="font-size:26px;font-weight:800">${pad(Math.floor(m/60))}:${pad(m%60)}</div></div></div><button class="btn wide" data-act="actStop" style="margin-top:12px;background:var(--r);color:#fff">Stop activity</button></div>`}
+ return `<div class="card"><div class="ch"><h3>Start an activity</h3><span class="small mut">or PULSE finds it by itself</span></div><div class="chips" style="flex-wrap:wrap;display:flex;gap:8px">${ACTS.map(a=>`<button class="chip" data-start="${esc(a)}">${esc(a)}</button>`).join('')}</div></div>`}
+function stopAct(){const A=S.cfg.act;if(!A)return;const end=Date.now();const min=Math.max(1,Math.round((end-A.t)/60000));const w={id:'m'+A.t,t:A.t,end,d:dkey(new Date(A.t)),a:A.a,min,src:'manual'};S.workouts.push(w);enrichWorkout(w);delete S.cfg.act;S.workouts.sort((a,b)=>b.t-a.t);save();toast(`${A.a} saved · ${hmShort(min)}. Strain appears after the next strap sync.`);haptic('success');render()}
+setInterval(()=>{const el=document.getElementById('actClock');if(el&&S.cfg.act){const m=Math.floor((Date.now()-S.cfg.act.t)/60000);el.textContent=`${pad(Math.floor(m/60))}:${pad(m%60)}`}},15000);
+
+/* ---------- home: WHOOP-style cards ---------- */
+function healthMonitor(k){const d=S.days[k]||{};const base=(f)=>{const v=[];for(let i=1;i<=30;i++){const x=OUT[f]?.g(addDays(k,-i));if(fin(x))v.push(x)}return v.length>=5?{m:mean(v),s:sdev(v)||1}:null};
+ const items=[['Resting HR','rhr',d.srhr??d.rhr,'bpm',0],['HRV','hrv',d.shrv??d.hrv,'ms',0],['Skin temp','tmp',d.tdev,'°C',1],['Sleep','asl',d.asl,'',0]];
+ const cells=items.map(([n,f,v,u,dec])=>{let st='—',col='var(--mut)';if(fin(v)){if(f==='tmp'){st=Math.abs(v)<=.5?'in range':'off';col=Math.abs(v)<=.5?'var(--g)':'var(--y)'}else{const b=base(f);if(b){const z=(v-b.m)/b.s;const good=f==='rhr'?z<0:z>0;st=Math.abs(z)<=1.5?'in range':good?(z>0?'higher':'lower')+' (good)':z>0?'above':'below';col=Math.abs(z)<=1.5||good?'var(--g)':'var(--y)'}}}
+  const val=!fin(v)?'—':f==='asl'?hmShort(v):f==='tmp'?(v>0?'+':'')+v.toFixed(1)+' '+u:Math.round(v)+' '+u;return `<div class="hm"><span class="small mut">${n}</span><b>${val}</b><span class="small" style="color:${col}">● ${st}</span></div>`}).join('');
+ const steps=S.steps[k];return `<div class="card"><div class="ch"><h3>Health monitor</h3><span class="small mut">vs your 30-day normal</span></div><div class="hmgrid">${cells}</div>${fin(steps)?`<p class="small mut" style="margin:10px 0 0">${Math.round(steps).toLocaleString()} steps</p>`:''}</div>`}
+function stressCard(k){const sd=stressDay(k);if(!sd)return `<button class="card" data-go="stress" style="width:100%;border:0;text-align:left;color:inherit"><div class="ch"><h3>Stress monitor</h3><span class="pill">needs data</span></div><p class="small mut" style="margin:0">Stress shows once PULSE has a few hours of calm, awake heart rate from your strap.</p></button>`;
+ const cur=sd.last;return `<button class="card" data-go="stress" style="width:100%;border:0;text-align:left;color:inherit"><div class="ch"><h3>Stress monitor</h3><span class="small mut">${cur?'at '+clockTxt(cur.min/60):''}</span></div><div class="row" style="gap:14px;align-items:center"><div class="sbadge" style="background:${stressCol(cur?.v)}22;color:${stressCol(cur?.v)}"><b>${fmt(cur?.v,1)}</b><span>${stressLab(cur?.v)}</span></div><div style="flex:1"><div class="fig xs" id="homeStress"></div><p class="small mut" style="margin:4px 0 0">High ${hmShort(sd.hi)} · Medium ${hmShort(sd.mid)} · Low ${hmShort(sd.lo)}</p></div></div></button>`}
+function glucoseNowCard(){const L=liveGlucose();if(!L)return '';const col=L.v<70?'var(--r)':L.v>180?'var(--y)':'var(--g)';
+ return `<button class="card" data-go="glucose" style="width:100%;border:0;text-align:left;color:inherit"><div class="ch"><h3>Glucose ${L.live?'<span class="pill" style="color:var(--g)">live</span>':''}</h3><span class="small mut">${L.age<=1?'now':L.age<120?L.age+' min ago':timeOf(L.t)}</span></div><div class="row" style="align-items:baseline;gap:10px"><b class="num" style="font-size:40px;color:${col}">${gFmt(L.v)}</b><span style="font-size:30px;color:${col}">${L.arrow}</span><span class="small mut">${gUnit()}</span></div>${L.pred?`<p style="margin:6px 0 0;color:var(--r);font-weight:700">Going low: about ${gFmt(L.in20)} in 20 min. Have fast carbs ready.</p>`:L.predHigh?`<p style="margin:6px 0 0;color:var(--y);font-weight:700">Rising: about ${gFmt(L.in20)} in 20 min.</p>`:''}</button>`}
+function activitiesCard(k){const items=[];const sl=sleepAnalysis(k);if(sl)items.push({ic:'☾',c:'var(--s)',n:'Sleep',a:sl.startMs,b:sl.endMs,v:hmShort(sl.asl),go:'sleep'});for(const n of napsOf(k))items.push({ic:'z',c:'var(--s)',n:'Nap',a:n.t,b:n.t+n.min*60000,v:n.min+' m',go:'sleep'});
+ for(const w of S.workouts.filter(w=>w.d===k))items.push({ic:w.src==='hevy'?'🏋':'⚡',c:'var(--b)',n:w.a+(w.src==='auto'?' · auto':w.src==='hevy'?' · Hevy':''),a:w.t,b:woEnd(w),v:fin(w.str)?w.str.toFixed(1):hmShort(w.min),go:'strain'});
+ items.sort((x,y)=>x.a-y.a);if(!items.length)return '';
+ return `<div class="card"><div class="ch"><h3>Activities</h3><span class="small mut">${items.length}</span></div>${items.map(i=>`<button class="actrow" data-go="${i.go}"><span class="aic" style="background:${i.c}">${i.ic}</span><span class="an">${esc(i.n)}</span><span class="av">${esc(i.v)}</span><span class="at small mut">${timeOf(i.a)}<br>${timeOf(i.b)}</span></button>`).join('')}</div>`}
+const _renderHome0=renderHome;renderHome=function(){_renderHome0();const v=$('#v-home');const first=v.querySelector('.card');if(!first||first.classList.contains('empty')){if(first)first.insertAdjacentHTML('afterend',actCard());return}
+ const k=sel;first.insertAdjacentHTML('afterend',(k===today()?glucoseNowCard()+actCard():'')+stressCard(k)+healthMonitor(k)+activitiesCard(k));
+ const sd=stressDay(k);if(sd)draw('homeStress',(W,H)=>stressPath(W,H,sd.s,true))};
+function stressPath(W,H,s,mini){const L=mini?0:26,R=mini?0:6,T=mini?2:10,B=mini?2:20;const x=sc(0,1439,L,W-R),y=sc(0,3,H-B,T);let g='';
+ if(!mini){for(const [a,b,c] of [[0,1,'#22c4c9'],[1,2,'#f5b81c'],[2,3,'#ff8a4c']])g+=`<rect x="${L}" y="${y(b)}" width="${W-L-R}" height="${y(a)-y(b)}" fill="${c}" opacity=".07"/>`;g+=[0,1,2,3].map(v=>`<text x="${L-6}" y="${y(v)+4}" text-anchor="end" style="font:600 10px Inter;fill:var(--mut)">${v}</text>`).join('');g+=[0,6,12,18,24].map(h=>`<text x="${x(Math.min(1439,h*60))}" y="${H-4}" text-anchor="middle" style="font:600 10px Inter;fill:var(--mut)">${h===24?'':clockTxt(h)}</text>`).join('')}
+ let seg='',prev=null;for(let i=0;i<1440;i+=2){const v=s[i];if(v==null){prev=null;continue}const px=x(i),py=y(v);if(prev){seg+=`<line x1="${prev[0]}" y1="${prev[1]}" x2="${px}" y2="${py}" stroke="${stressCol(v)}" stroke-width="${mini?2:2.5}" stroke-linecap="round"/>`}prev=[px,py]}
+ return g+seg}
+
+/* ---------- stress screen ---------- */
+function renderStress(){const v=$('#v-stress');const k=sel,sd=stressDay(k);let h='';
+ if(!sd){v.innerHTML=`<div class="card empty">No stress data for ${esc(dayLabel(k))}. Stress needs a few hours of awake, still heart rate from your strap (it ignores sleep and workouts).</div><div class="card"><h3>Feeling tense?</h3><button class="btn wide" data-act="breathe" style="margin-top:10px">1-minute breathing</button></div>`;return}
+ const cur=sd.last;h+=`<div class="card" style="text-align:center"><span class="small mut">${cur?'Latest, at '+clockTxt(cur.min/60):''}</span><div class="big num" style="color:${stressCol(cur?.v)}">${fmt(cur?.v,1)}</div><b style="color:${stressCol(cur?.v)}">${stressLab(cur?.v)} stress</b><p class="small mut" style="margin:8px 0 0">0–1 calm · 1–2 medium · 2–3 high. Measured from heart rate and HRV against your own calm baseline, only when you are awake and still.</p></div>`;
+ h+=`<div class="card"><div class="ch"><h3>Today</h3><span class="small mut">average ${fmt(sd.mean,1)}</span></div><div class="fig" id="stressDay"></div>${hbarRow('High',sd.hi/sd.n,hmShort(sd.hi),'#ff8a4c')}${hbarRow('Medium',sd.mid/sd.n,hmShort(sd.mid),'#f5b81c')}${hbarRow('Low',sd.lo/sd.n,hmShort(sd.lo),'#22c4c9')}${sd.peak?`<p class="small" style="margin:8px 0 0">Most stressful half hour: <b>${clockTxt(sd.peak.min/60)}–${clockTxt((sd.peak.min+30)/60)}</b> (${fmt(sd.peak.v,1)}).</p>`:''}</div>`;
+ h+=`<div class="card"><div class="ch"><h3>Last 14 days</h3><span class="small mut">daily average</span></div><div class="fig sm" id="stressBars"></div></div>`;
+ const tips=[];if(sd.hi>=90)tips.push('You spent '+hmShort(sd.hi)+' in high stress. A 10-minute walk outside or the breathing exercise lowers it fast.');const d=S.days[k]||{};if(fin(d.cafDay)&&d.cafDay>=300)tips.push(`${d.cafDay} mg caffeine today can push stress up.`);if(fin(d.asl)&&d.asl<360)tips.push('Short sleep makes your body react more to stress.');if(fin(d.rec)&&d.rec<34)tips.push('Low recovery today, so stress hits harder. Keep the day light.');
+ h+=`<div class="card"><h3>What helps</h3>${tips.length?tips.map(t=>`<p style="margin:8px 0 0">• ${esc(t)}</p>`).join(''):'<p class="small mut" style="margin:6px 0 0">Your stress looks normal today.</p>'}<button class="btn wide" data-act="breathe" style="margin-top:12px">1-minute breathing</button></div>`;
+ v.innerHTML=h;draw('stressDay',(W,H)=>stressPath(W,H,sd.s,false));const ks=[...Array(14)].map((_,i)=>addDays(k,i-13));draw('stressBars',(W,H)=>barsDays(W,H,ks,x=>stressDay(x)?.mean,{max:3,color:(val)=>stressCol(val)}))}
+
+/* ---------- strain screen: Hevy details ---------- */
+const _renderStrain0=renderStrain;renderStrain=function(){_renderStrain0();const v=$('#v-strain');const k=sel;const hv=S.workouts.filter(w=>w.d===k&&w.ex&&w.ex.length);
+ v.querySelectorAll('.card')[0]?.insertAdjacentHTML('afterend',actCard());
+ if(!hv.length)return;let h='';for(const w of hv){h+=`<div class="card"><div class="ch"><h3>🏋 ${esc(w.a)}</h3><span class="small mut">${timeOf(w.t)} · ${hmShort(w.min)}</span></div><div class="row small mut" style="gap:14px;margin-bottom:6px"><span>Volume <b style="color:var(--ink)">${(w.vol||0).toLocaleString()} kg</b></span><span>Sets <b style="color:var(--ink)">${w.sets||0}</b></span>${fin(w.str)?`<span>Strain <b style="color:var(--ink)">${w.str.toFixed(1)}</b></span>`:''}${fin(w.avg)?`<span>Avg <b style="color:var(--ink)">${w.avg}</b> bpm</span>`:''}</div>
+  ${w.ex.map(x=>{const best=x.sets.filter(s=>fin(s[0])&&fin(s[1])).sort((a,b)=>b[0]*(1+b[1]/30)-a[0]*(1+a[1]/30))[0];return `<details class="exd"><summary><span>${esc(x.n)}</span><span class="small mut">${x.sets.length} sets${best?` · best ${best[0]} kg × ${best[1]}`:''}</span></summary>${x.sets.map((s,i)=>`<div class="row between small" style="padding:4px 0"><span class="mut">${s[2]==='warmup'?'W':i+1}</span><span>${fin(s[0])?s[0]+' kg':''}${fin(s[1])?' × '+s[1]:''}${fin(s[3])?' '+Math.round(s[3])+' s':''}${fin(s[4])?' '+Math.round(s[4])+' m':''}</span></div>`).join('')}</details>`}).join('')}</div>`}
+ v.insertAdjacentHTML('beforeend',h)};
+
+/* ---------- glucose screen: live, events, patterns ---------- */
+const _renderGlucose0=renderGlucose;renderGlucose=function(){_renderGlucose0();const v=$('#v-glucose');const k=sel;const any=Object.keys(S.glucose).length;let top='';
+ if(k===today())top+=glucoseNowCard();
+ if(!integ.dexcom?.connected&&NATIVE)top+=`<div class="card"><div class="ch"><h3>Live Dexcom readings</h3><span class="pill">off</span></div><p class="small" style="margin:0 0 10px">Get a reading every 5 minutes, with low and high alerts, through Dexcom Share. Needs Share turned on in the Dexcom ONE+ app.</p><button class="btn wide" data-go="data">Connect Dexcom</button></div>`;
+ v.insertAdjacentHTML('afterbegin',top);if(!any)return;
+ const ev=glucoseEvents(k).filter(e=>e.type!=='fast'||Math.abs(e.rate)>=3);let h='';
+ h+=`<div class="card"><div class="ch"><h3>Events</h3><span class="small mut">${ev.length?ev.length+' today':'none'}</span></div>${ev.length?ev.map(e=>{const col=e.type==='low'?'var(--r)':e.type==='high'?'var(--y)':'var(--teal)';const ttl=e.type==='low'?(e.lvl===2?'Very low':'Low')+(e.night?' at night':''):e.type==='high'?(e.lvl===2?'Very high':'High'):(e.dir>0?'Fast rise':'Fast drop');
+  return `<div class="gev"><span class="gdot" style="background:${col}"></span><div><b>${ttl}</b> <span class="small mut">${clockTxt(e.a/60)}${e.b-e.a>5?'–'+clockTxt(e.b/60):''} · ${e.type==='fast'?(e.rate>0?'+':'')+gFmt(Math.abs(e.rate))+'/min':(e.type==='low'?'lowest ':'peak ')+gFmt(e.v)}</span>${e.why&&e.why.length?`<p class="small" style="margin:3px 0 0">Likely: ${esc(e.why.join(' · '))}</p>`:''}</div></div>`}).join(''):'<p class="small mut" style="margin:0">No lows, highs or fast swings. Nice.</p>'}</div>`;
+ const pats=glucosePatterns(k);if(pats.length)h+=`<div class="card"><div class="ch"><h3>Patterns</h3><span class="small mut">last 14 days</span></div>${pats.map(p=>`<div class="gev"><span class="gic" style="color:${p.lvl==='warn'?'var(--y)':'var(--teal)'}">${p.ic}</span><div><b>${esc(p.t)}</b><p class="small mut" style="margin:3px 0 0">${esc(p.d)}</p></div></div>`).join('')}</div>`;
+ h+=`<div class="card"><h3>Ask the coach</h3><div class="chips" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">${['Why did I go low?','What caused my highs this week?','How do my workouts affect glucose?','Does sleep change my glucose?'].map(q=>`<button class="chip" data-gq="${esc(q)}">${esc(q)}</button>`).join('')}</div><p class="small dim" style="margin:10px 0 0">PULSE is not a medical device. Follow your Dexcom alarms and your care team.</p></div>`;
+ const after=v.querySelectorAll('.card')[top?(top.match(/class="card"/g)||[]).length:0];if(after)after.insertAdjacentHTML('afterend',h);else v.insertAdjacentHTML('beforeend',h)};
+
+/* ---------- integrations settings ---------- */
+function integrationsCard(){const D=integ.dexcom||{},H=integ.hevy||{},A=integ.alerts||{};const ago=t=>t?Math.max(0,Math.round((Date.now()-t)/60000))+' min ago':'never';
+ if(!NATIVE)return `<div class="card"><h3>Dexcom & Hevy</h3><p class="small mut" style="margin:6px 0 0">Live Dexcom readings and Hevy workouts connect in the PULSE iPhone app. Here you can import a Dexcom Clarity CSV.</p></div>`;
+ return `<div class="card" id="integ"><div class="ch"><h3>Dexcom live (Share)</h3><span class="pill" style="color:${D.connected&&!D.error?'var(--g)':'var(--mut)'}">${D.connected?(D.error?'problem':'on'):'off'}</span></div>
+ ${D.connected?`<p style="margin:0 0 8px;font-size:14px">Signed in as <b>${esc(D.user)}</b>. ${D.value?`Latest ${gFmt(D.value)} ${gUnit()} at ${timeOf(D.time)}.`:''} Checked ${ago(D.lastPoll)}.</p>${D.error?`<p class="small" style="color:var(--y);margin:0 0 8px">${esc(D.error)}</p>`:''}<div class="row"><button class="btn ghost" data-act="dxPoll">Check now</button><button class="btn ghost" data-act="dxOut">Sign out</button></div>`
+ :`<p class="small mut" style="margin:0 0 10px">1) Dexcom ONE+ app → Connections → Share → turn on and invite one follower (any email). 2) Sign in here with your Dexcom account. PULSE reads every 5 minutes, about 3 hours earlier than Apple Health. Your password is kept in the iPhone Keychain.</p>
+ <input id="dxU" type="text" placeholder="Dexcom username or email" autocomplete="username"><input id="dxP" type="password" placeholder="Password" autocomplete="current-password" style="margin-top:8px"><select id="dxR" style="margin-top:8px"><option value="ous">Outside the USA (Saudi Arabia, Europe…)</option><option value="us">USA</option><option value="jp">Japan</option></select><button class="btn wide" data-act="dxIn" style="margin-top:10px">Connect Dexcom</button>`}</div>
+ <div class="card"><div class="ch"><h3>Glucose alerts</h3><label class="row" style="gap:8px"><span class="small mut">on</span><input type="checkbox" id="gaOn" ${A.on!==false?'checked':''} style="width:22px;height:22px"></label></div><p class="small mut" style="margin:0 0 8px">Phone alerts from PULSE for lows, predicted lows and highs (live Dexcom only). Keep your Dexcom alarms on too.</p>
+ <div class="row" style="gap:8px">${[['gaU','Urgent low',A.urgent??55],['gaL','Low',A.low??70],['gaH','High',A.high??250]].map(([id,n,val])=>`<label style="flex:1"><span class="small mut">${n}</span><input id="${id}" type="number" inputmode="numeric" value="${val}" style="margin-top:4px"></label>`).join('')}</div><button class="btn ghost wide" data-act="gaSave" style="margin-top:10px">Save alerts</button></div>
+ <div class="card"><div class="ch"><h3>Hevy</h3><span class="pill" style="color:${H.connected&&!H.error?'var(--g)':'var(--mut)'}">${H.connected?(H.error?'problem':'on'):'off'}</span></div>
+ ${H.connected?`<p style="margin:0 0 8px;font-size:14px">${H.count?H.count+' recent workouts synced':'Connected'} · ${ago(H.lastSync)}.</p>${H.error?`<p class="small" style="color:var(--y);margin:0 0 8px">${esc(H.error)}</p>`:''}<div class="row"><button class="btn ghost" data-act="hvSync">Sync now</button><button class="btn ghost" data-act="hvAll">Get older</button><button class="btn ghost" data-act="hvOut">Disconnect</button></div>`
+ :`<p class="small mut" style="margin:0 0 10px">Workouts from Hevy appear with every exercise, set and weight, matched to your strap's heart rate and strain. Needs Hevy Pro: hevy.com → Settings → Developer → API key.</p><input id="hvK" type="text" placeholder="Hevy API key" autocomplete="off"><button class="btn wide" data-act="hvIn" style="margin-top:10px">Connect Hevy</button>`}</div>`}
+const _renderData0=renderData;renderData=function(){_renderData0();const v=$('#v-data');const first=v.querySelector('.card');if(first)first.insertAdjacentHTML('afterend',integrationsCard());else v.insertAdjacentHTML('afterbegin',integrationsCard())};
+
+/* ---------- clicks and native messages ---------- */
+document.addEventListener('click',e=>{const st=e.target.closest('[data-start]');if(st){S.cfg.act={t:Date.now(),a:st.dataset.start};save();haptic('success');toast(st.dataset.start+' started');render();return}
+ const gq=e.target.closest('[data-gq]');if(gq){go('coach');setTimeout(()=>{if(typeof ask==='function'&&$('#askIn'))ask(gq.dataset.gq)},300);return}
+ const b=e.target.closest('[data-act]');if(!b)return;const t=b.dataset.act;
+ if(t==='actStop')stopAct();else if(t==='breathe')breathe();
+ else if(t==='dxIn'){const u=$('#dxU').value.trim(),p=$('#dxP').value;if(!u||!p){toast('Enter your Dexcom username and password');return}post({type:'dexcomLogin',user:u,pass:p,region:$('#dxR').value});toast('Connecting to Dexcom…')}
+ else if(t==='dxOut')post({type:'dexcomLogout'});else if(t==='dxPoll'){post({type:'dexcomPoll'});toast('Checking Dexcom…')}
+ else if(t==='hvIn'){const k=$('#hvK').value.trim();if(k.length<20){toast('Paste the full Hevy API key');return}post({type:'hevyKey',key:k});toast('Connecting to Hevy…')}
+ else if(t==='hvOut')post({type:'hevyKey',key:null});else if(t==='hvSync'){post({type:'hevySync'});toast('Syncing Hevy…')}else if(t==='hvAll'){post({type:'hevySync',pages:20});toast('Getting up to 200 Hevy workouts…')}
+ else if(t==='gaSave'){const n=id=>Math.round(+$(id).value);const o={on:$('#gaOn').checked,urgent:n('#gaU'),low:n('#gaL'),high:n('#gaH')};if(!(o.urgent>=40&&o.urgent<o.low&&o.low<o.high&&o.high<=400)){toast('Check the numbers: urgent < low < high');return}post(Object.assign({type:'glucoseAlerts'},o));integ.alerts=o;S.cfg.galerts=o;save();toast('Alerts saved')}});
+if(window.pulseNative){const _r2=window.pulseNative.receive;window.pulseNative.receive=m=>{try{
+ if(m&&m.type==='integrations'){integ={dexcom:m.dexcom||{},hevy:m.hevy||{},alerts:m.alerts||integ.alerts};if(view==='data')renderData();if(view==='glucose')renderGlucose();return}
+ if(m&&m.type==='hevyWorkouts'){const n=hevyMerge(m.items);save();if(['home','strain'].includes(view))render();if(n)toast(`Hevy: ${m.items.length} workout${m.items.length===1?"":"s"} synced`);return}
+ if(m&&m.type==='glucoseLive'){S.cfg.glive={v:m.v,t:m.t,trend:m.trend};save();if(['home','glucose'].includes(view))render();return}}catch(err){console.error(err)}
+ _r2(m)}}
+Object.defineProperty(window,'__p3',{get:()=>({S,today,addDays,fromKey,stressDay,sleepAnalysis,glucoseEvents,glucosePatterns,liveGlucose,attachWorkouts,analyzeAll,insights})});
 /* ================= sample data (shown until real data arrives, never saved) ================= */
 function demo(){S=blank();S.demo=true;let s=11;const r=()=>(s=s*16807%2147483647)/2147483647;const g=()=>{let u=0;for(let i=0;i<6;i++)u+=r();return u-3};
  const D=35,start=fromKey(addDays(today(),-D)).getTime(),now=Date.now(),N=Math.floor((now-start)/60000);
