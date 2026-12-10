@@ -131,11 +131,27 @@ enum WhoopProtocol {
     }
 
     /// Decode a historical data packet (type 0x2F).
-    static func decodeRecord(_ p: [UInt8], now: TimeInterval = Date().timeIntervalSince1970) -> StrapRecord? {
+    static func decodeRecord(_ p: [UInt8], gen: Gen = .g4, now: TimeInterval = Date().timeIntervalSince1970) -> StrapRecord? {
         guard p.count >= 18, p[0] == 0x2f else { return nil }
         let k = p[1]
         let ts = u32(p, 7)
         guard Double(ts) > 1_500_000_000, Double(ts) < now + 2 * 86400 else { return nil }
+        if gen == .g5 {
+            // WHOOP 5.0 / MG layout 18 (offsets from the payload start, frame offset minus 8).
+            // Verified on a real strap: HR 14, R-R count 15, R-R ticks (1/1024 s) from 16,
+            // gravity floats 37/41/45, skin temperature u16 at 65 in 0.01 °C.
+            guard k == 18, p.count >= 67 else { return nil }
+            var h: Int? = Int(p[14])
+            let c = min(4, Int(p[15]))
+            var r5 = (0..<c).map { (u16(p, 16 + 2 * $0) * 1000 + 512) / 1024 }.filter { $0 > 300 && $0 < 2000 }
+            if let x = h, !(25...230).contains(x) { h = nil; r5 = [] }
+            var g5: (Float, Float, Float)? = (f32(p, 37), f32(p, 41), f32(p, 45))
+            if let g = g5, !(g.0.isFinite && g.1.isFinite && g.2.isFinite) || abs(g.0) > 4 || abs(g.1) > 4 || abs(g.2) > 4 { g5 = nil }
+            let t = Double(u16(p, 65)) / 100
+            let t5: Double? = (25...42).contains(t) ? t : nil
+            if h == nil && g5 == nil { return nil }
+            return StrapRecord(ts: ts, hr: h, rr: r5, temp: t5, gravity: g5)
+        }
         let d = Array(p[3...])
         var hr: Int?
         var rr: [Int] = []

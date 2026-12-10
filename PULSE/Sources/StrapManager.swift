@@ -29,6 +29,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var diag: [String] = []
     private var firstError = ""
     private var bondRetries = 0
+    private var fwText: [UInt8] = []
     private var retryItem: DispatchWorkItem?
     private lazy var diagURL: URL = rawDir.appendingPathComponent("zz-diagnostics.txt")
     private func note(_ t: String) {
@@ -84,13 +85,13 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         FileManager.default.createFile(atPath: url.path, contents: nil)
         rawFile = try? FileHandle(forWritingTo: url)
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: rawDir.path)) ?? []).sorted()
-        for old in files.dropLast(10) { try? FileManager.default.removeItem(at: rawDir.appendingPathComponent(old)) }
+        for old in files.filter({ $0.hasPrefix("raw-") }).dropLast(60) { try? FileManager.default.removeItem(at: rawDir.appendingPathComponent(old)) }
     }
 
     func rawFiles() -> [URL] {
         let files = ((try? FileManager.default.contentsOfDirectory(at: rawDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        let logs = files.filter { $0.lastPathComponent != "zz-diagnostics.txt" }.suffix(3)
-        return Array(logs) + files.filter { $0.lastPathComponent == "zz-diagnostics.txt" }
+        let logs = files.filter { $0.lastPathComponent.hasPrefix("raw-") }.suffix(4)
+        return Array(logs) + files.filter { $0.lastPathComponent.hasPrefix("zz-") }
     }
 
     private func logRaw(_ b: [UInt8]) {
@@ -326,6 +327,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         say(n > 0 ? "Synced \(n) readings (\(why))." : "\(firstError.isEmpty ? "" : "Strap refused: " + firstError + ". ")No new readings: \(why). Received \(rxBytes) bytes, \(bursts) blocks, types \(kinds.isEmpty ? "none" : kinds.map { "\($0.key)" }.joined(separator: ",")).")
         NSLog("PULSE sync done: %@ bursts=%ld badCRC=%ld kinds=%@", why, bursts, badCRC, kinds.description)
         if !changed.isEmpty { onDaysChanged?(changed) }
+        saveFirmwareLog()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.flushQueued() }
         runCompletions()
         if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
@@ -358,8 +360,12 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             }
         case 0x2f:
             kinds[p[1], default: 0] += 1
-            if let r = WhoopProtocol.decodeRecord(p) { store.add(r) }
+            if kinds[p[1]] == 1 { note("record kind \(p[1]) (\(p.count) bytes): " + p.prefix(80).map { String(format: "%02x", $0) }.joined()) }
+            if let r = WhoopProtocol.decodeRecord(p, gen: gen) { store.add(r) }
             if store.readingsThisSync % 600 == 0 && store.readingsThisSync > 0 { say("Syncing… \(store.readingsThisSync) readings") }
+        case 0x32 where p.count > 13:
+            fwText.append(contentsOf: p[13...].filter { $0 != 0 })
+            if fwText.count > 40000 { fwText.removeFirst(fwText.count - 40000) }
         case 0x31, 0x38:
             guard p.count >= 3 else { return }
             let kind = t == 0x38 && p.count >= 4 ? WhoopProtocol.u16(p, 2) : Int(p[2])
@@ -396,29 +402,76 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
     }
 
-    /// SET_ALARM_TIME (66): [1, unix time LE, 4 zero bytes]. The strap holds one alarm.
+    // WHOOP 5.0 haptics. Effect bytes are haptic-driver waveforms; 47 = strong buzz, 0x98 = 240 ms pause.
+    static let buzzFx: [UInt8] = [47, 0x98, 47, 0x98, 47, 0x98, 47, 0x98]
+
+    /// Alarm SET (66), revision 4: [4, id, unix u32, ticks u16, 8 effects, loop u16, repeat, duration s, crescendo].
     func setAlarm(unix: UInt32) {
         defaults.set(Double(unix), forKey: "pendingAlarm")
-        queued.removeAll { $0.0 == 66 }
-        send(66, [1] + WhoopProtocol.le32(unix) + [0, 0, 0, 0], "alarm at \(unix) (in \(Int(Double(unix) - Date().timeIntervalSince1970)) s)")
+        queued.removeAll { $0.0 == 66 || $0.0 == 4 }
+        if gen == .g5 {
+            let body: [UInt8] = [4, 1] + WhoopProtocol.le32(unix) + [0, 0] + StrapManager.buzzFx + [0, 0, 7, 60, 0]
+            send(66, body, "alarm at \(unix) (in \(Int(Double(unix) - Date().timeIntervalSince1970)) s)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.send(67, [4, 1], "read alarm back") }
+        } else {
+            send(66, [1] + WhoopProtocol.le32(unix) + [0, 0, 0, 0], "alarm (4.0) at \(unix)")
+        }
     }
 
-    /// Buzz tests: a = RUN_ALARM (68) now, b = RUN_HAPTICS_PATTERN (79) now, c = alarm in 20 s, d = read the strap clock.
     func buzzTest(_ kind: String) {
         switch kind {
-        case "a": send(68, [], "test A run alarm")
-        case "b": send(79, [], "test B haptics pattern")
-        case "c": setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 180))
-        case "d":
-            send(11, [], "read strap clock")
-            setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 240))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.send(68, [], "test D ring the set alarm now") }
-        case "e":
-            for (i, arg) in [[UInt8(1)], [0], [2], [1, 1], [3]].enumerated() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.5 * Double(i)) { [weak self] in self?.send(79, arg, "test E pattern \(arg)") }
-            }
-        case "stop": send(69, [], "disable alarm"); send(122, [], "stop haptics")
+        case "a": send(19, [1, 47, 0x98, 0, 0, 0, 0, 0, 0, 0, 0, 0], "buzz now")
+        case "b": setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 120))
+        case "c": send(67, [4, 1], "read alarm")
+        case "d": send(68, [2, 1], "ring alarm 1 now")
+        case "e": send(19, [1] + StrapManager.buzzFx + [0, 0, 2], "long buzz")
+        case "stop": send(69, [2, 255], "disable alarms"); send(122, [1], "stop haptics")
         default: send(11, [], "read strap clock")
+        }
+    }
+
+    private func saveFirmwareLog() {
+        guard !fwText.isEmpty else { return }
+        try? Data(fwText).write(to: rawDir.appendingPathComponent("zz-firmware.txt"))
+    }
+
+    /// Re-decode every saved raw log (keeps last night even if it was decoded wrongly before).
+    func rebuildFromRaw() {
+        guard syncState == "idle" else { say("Wait for the sync to finish, then try again."); return }
+        say("Rebuilding from saved strap logs…")
+        let dir = rawDir, st = store
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix("raw-") }.sorted()
+            var n = 0
+            st.resetSyncCounter()
+            for name in files {
+                let g: Gen = name.contains("-g5") ? .g5 : .g4
+                guard let text = try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8) else { continue }
+                var buf: [UInt8] = []
+                for line in text.split(separator: "\n") {
+                    guard let sp = line.firstIndex(of: " ") else { continue }
+                    let hex = line[line.index(after: sp)...]
+                    var b: [UInt8] = []; b.reserveCapacity(hex.count / 2)
+                    var it = hex.utf8.makeIterator()
+                    while let h = it.next(), let l = it.next() {
+                        let hv: UInt8 = h >= 97 ? h &- 87 : h >= 65 ? h &- 55 : h &- 48
+                        let lv: UInt8 = l >= 97 ? l &- 87 : l >= 65 ? l &- 55 : l &- 48
+                        b.append((hv << 4) | (lv & 0x0f))
+                    }
+                    if b.first == 0x10 && buf.isEmpty && b.count >= 4 { continue }
+                    let (frames, rest) = WhoopProtocol.splitFrames(g, buf + b)
+                    buf = rest.count > 8192 ? [] : rest
+                    for f in frames where f.payload.first == 0x2f {
+                        if let r = WhoopProtocol.decodeRecord(f.payload, gen: g) { st.add(r); n += 1 }
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                let changed = st.flush(replace: true)
+                self?.note("rebuilt \(n) readings from \(files.count) logs, days \(changed.joined(separator: " "))")
+                self?.say("Rebuilt \(n) readings from \(files.count) saved logs.")
+                if !changed.isEmpty { self?.onDaysChanged?(changed) }
+            }
         }
     }
 

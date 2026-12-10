@@ -108,6 +108,7 @@ final class Core: NSObject, WKScriptMessageHandler {
         case "rewind":
             UserDefaults.standard.set((body["pages"] as? Int) ?? 0, forKey: "rewindPages")
             strap.syncNow(manual: true)
+        case "rebuildStrap": strap.rebuildFromRaw()
         case "resendStrap":
             pendingDays.formUnion(strap.store.allKeys()); savePending(); pushDays()
         case "syncHealth", "connectHealth": health.connect(force: true); scanInbox()

@@ -57,10 +57,10 @@ final class DayStore {
 
     /// Write accumulated minutes into day files (merging with what is already there). Returns changed day keys.
     @discardableResult
-    func flush() -> [String] {
+    func flush(replace: Bool = false) -> [String] {
         var changed: [String] = []
         for (key, a) in acc {
-            var day = load(key) ?? ["hr": [Double](repeating: 0, count: 1440), "rm": [Double](repeating: 0, count: 1440),
+            var day = (replace ? nil : load(key)) ?? ["hr": [Double](repeating: 0, count: 1440), "rm": [Double](repeating: 0, count: 1440),
                                     "tp": [Double](repeating: 0, count: 1440), "mv": [Double](repeating: 0, count: 1440)]
             for k in ["hr", "rm", "tp", "mv"] where (day[k]?.count ?? 0) != 1440 { day[k] = [Double](repeating: 0, count: 1440) }
             for i in 0..<1440 {
