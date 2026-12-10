@@ -124,7 +124,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         var s: [String: Any] = ["state": state.rawValue, "message": message, "gen": gen == .g4 ? "WHOOP 4.0" : "WHOOP 5.0 / MG",
                                 "name": peripheral?.name ?? "", "bursts": bursts, "badCRC": badCRC,
                                 "readings": store.readingsThisSync, "live": liveOn,
-                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " "), "firstError": firstError, "diag": diag.suffix(8).joined(separator: "\n")]
+                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " "), "firstError": firstError, "alarmAt": defaults.double(forKey: "confirmedAlarm") * 1000, "diag": diag.suffix(8).joined(separator: "\n")]
         if let b = battery { s["battery"] = b }
         if let l = lastSync { s["lastSync"] = l.timeIntervalSince1970 * 1000 }
         return s
@@ -345,6 +345,11 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         switch t {
         case 0x24 where p.count >= 5:
             let c = p[2], res = p[4]
+            if c == 67 && res == 1 && p.count >= 11 && p[5] == 4 {
+                let t = Double(WhoopProtocol.u32(p, 7))
+                defaults.set(t > Date().timeIntervalSince1970 ? t : 0, forKey: "confirmedAlarm"); publish()
+            }
+            if c == 69 && res == 1 { defaults.set(0, forKey: "confirmedAlarm"); publish() }
             if ![WhoopProtocol.cmdGetDataRange, WhoopProtocol.cmdSendHistory, WhoopProtocol.cmdHistoryResult].contains(c) {
                 note("strap answered command \(c): " + p.prefix(20).map { String(format: "%02x", $0) }.joined())
             }
