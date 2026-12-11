@@ -812,7 +812,7 @@ Object.defineProperty(window,'__pulse',{get:()=>({S,analyzeAll,sleepAnalysis,ins
 const hhmm=h=>{h=((h%24)+24)%24;const H=Math.floor(h),M=Math.round((h-H)*60);return String(M===60?H+1:H).padStart(2,'0')+':'+String(M%60).padStart(2,'0')};
 const toH=s=>{const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?+m[1]+m[2]/60:null};
 function planDefaults(){const P=S.cfg.plan||={};const g=guidance(latestDay());if(P.wake==null)P.wake=g.wk!=null?hhmm(g.wk):'07:00';
- for(const [k,v] of Object.entries({strap:true,alarm:true,wind:true,bedRem:true,cafRem:true,windMin:45,snooze:true,days:[0,1,2,3,4,5,6],mode:'need'}))if(P[k]==null)P[k]=v;return P}
+ for(const [k,v] of Object.entries({wmode:'smart',wwin:30,strap:true,alarm:true,wind:true,bedRem:true,cafRem:true,windMin:45,snooze:true,days:[0,1,2,3,4,5,6],mode:'need'}))if(P[k]==null)P[k]=v;return P}
 function sleepPlan(){const P=planDefaults();const k=latestDay(),d=S.days[k]||{};
  const effs=dayKeys().slice(-14).map(x=>S.days[x]?.eff).filter(fin);const eff=effs.length?median(effs)/100:.88;
  const need=(d.need||460)+Math.min(60,(d.debt||0)*.5);const inBed=need/Math.max(.75,Math.min(.97,eff));
@@ -833,7 +833,7 @@ function schedulePlan(){if(!NATIVE)return;const p=sleepPlan(),P=p.P,items=[];con
   if(P.bedRem&&bedT.getTime()>now)items.push({id:'bed'+i,t:bedT.getTime(),title:'🌙 Bedtime',body:`Lights out now to get ${Math.floor(p.need/60)}h ${Math.round(p.need%60)}m of sleep before ${P.wake}.`});
   if(P.wind&&windT.getTime()>now)items.push({id:'wind'+i,t:windT.getTime(),title:'Wind down',body:`Bed in ${P.windMin} min. Screens down, dim lights, cool room.`});}
  if(P.cafRem&&p.cutoff&&p.cutoff.getTime()>now)items.push({id:'caf',t:p.cutoff.getTime(),title:'☕ Caffeine cutoff',body:'Coffee after this will still be in you at bedtime.'});
- post({type:'schedule',items});if(P.alarm&&P.strap){const w=items.filter(x=>/^alarm\d+$/.test(x.id)).sort((a,b)=>a.t-b.t)[0];if(w)post({type:'strapAlarm',t:w.t})}}
+ post({type:'schedule',items});if(P.alarm&&P.strap){const al=items.filter(x=>/^alarm\d+$/.test(x.id)).sort((a,b)=>a.t-b.t);const w=al[0];if(w)post({type:'strapAlarm',t:w.t,queue:al.map(x=>x.t),mode:P.wmode||'smart',window:P.wwin||30,need:Math.round(p.need)})}}
 function renderPlan(){const v=$('#v-plan');const p=sleepPlan(),P=p.P;const fmt=d=>d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
  const dn=['S','M','T','W','T','F','S'];
  const tl=[['Wind down',hhmm(p.wind),'var(--mut)'],['Bedtime',hhmm(p.bed),'var(--s)'],['Wake',P.wake,'var(--y)']];
@@ -847,7 +847,7 @@ function renderPlan(){const v=$('#v-plan');const p=sleepPlan(),P=p.P;const fmt=d
  <p class="small mut" style="margin:10px 0 0">Or pick a sleep-cycle bedtime: ${p.cyc.map(c=>`<b>${c.bed}</b> (${c.h}h)`).join(' · ')}</p></div>
  <div class="card"><h3>Caffeine</h3><div class="row between" style="margin-top:8px"><div><div style="font-size:24px;font-weight:800">${Math.round(p.cafNow)} mg</div><span class="small mut">in you now</span></div><div style="text-align:right"><div style="font-size:24px;font-weight:800;color:${p.cafBed>50?'var(--r)':'var(--g)'}">${Math.round(p.cafBed)} mg</div><span class="small mut">left at bedtime</span></div></div>
  <p style="margin:10px 0 0;font-size:14px">${p.cutoff?(p.cutoff.getTime()<Date.now()?'<b>Past your cutoff.</b> More coffee today will cut into deep sleep.':`Last coffee by <b>${fmt(p.cutoff)}</b> to be under 50 mg at bedtime.`):'<b>Already over 50 mg for bedtime.</b> Skip more caffeine today.'}</p></div>
- <div class="card"><h3>Reminders & alarm</h3>${[['alarm','Wake-up alarm','Alert at your wake time'],['strap','Buzz my strap','Wrist vibration at wake time (WHOOP strap)'],['snooze','Repeat alarm','Again at +2, +4, +6, +9 min'],['wind','Wind-down reminder',`${P.windMin} min before bed`],['bedRem','Bedtime reminder','Lights out time'],['cafRem','Caffeine cutoff','Tells you when to stop coffee']].map(([k,n,d])=>`<label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>${n}<br><small class="mut">${d}</small></span><input type="checkbox" data-pt="${k}" ${P[k]?'checked':''} style="width:24px;height:24px"></label>`).join('')}
+ ${wakeCard(p)}<div class="card"><h3>Reminders & alarm</h3>${[['alarm','Wake-up alarm','Alert at your wake time'],['strap','Buzz my strap','Wrist vibration at wake time (WHOOP strap)'],['snooze','Repeat alarm','Again at +2, +4, +6, +9 min'],['wind','Wind-down reminder',`${P.windMin} min before bed`],['bedRem','Bedtime reminder','Lights out time'],['cafRem','Caffeine cutoff','Tells you when to stop coffee']].map(([k,n,d])=>`<label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>${n}<br><small class="mut">${d}</small></span><input type="checkbox" data-pt="${k}" ${P[k]?'checked':''} style="width:24px;height:24px"></label>`).join('')}
  <label class="row between" style="padding:10px 0;border-top:1px solid var(--line)"><span>Wind-down length</span><select id="plWind" style="width:110px">${[20,30,45,60,90].map(m=>`<option ${m===P.windMin?'selected':''}>${m}</option>`).join('')}</select></label>
  <p class="small mut" style="margin:6px 0 0">${NATIVE?'The alarm is a loud notification. Keep notifications on for PULSE and the ringer up. For a full-screen alarm, tap below to set it in Clock too.':'Reminders work in the PULSE iPhone app.'}</p>
  ${NATIVE?`<div class="row" style="margin-top:10px"><button class="btn" data-act="planSave">Save & schedule</button><button class="btn ghost" data-act="openClock">Open Clock</button></div>${(()=>{const a=(strapStatus||{}).alarmAt;return `<p style="margin:12px 0 0;font-size:14px">${a&&a>Date.now()?`✅ Strap alarm stored for <b>${new Date(a).toLocaleString(undefined,{weekday:'short',hour:'2-digit',minute:'2-digit'})}</b>`:'Strap alarm: none stored yet. Tap Save & schedule while the strap is connected.'}</p>`})()}<h3 style="margin-top:16px">Strap buzz test</h3><p class="small mut" style="margin:4px 0 8px">Tap A first. Waiting for a sync to finish delays the test.</p><div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn ghost" data-buzz="a">A: buzz now</button><button class="btn ghost" data-buzz="e">E: long buzz</button><button class="btn ghost" data-buzz="b">B: alarm in 2 min</button><button class="btn ghost" data-buzz="c">C: read alarm</button><button class="btn ghost" data-buzz="d">D: ring alarm now</button><button class="btn ghost" data-buzz="stop">Stop</button></div><p class="small mut" style="margin:8px 0 0">The strap holds one alarm and buzzes even if the phone is away. Tap the strap twice to stop it.</p>`:''}</div>`;
@@ -912,6 +912,24 @@ document.addEventListener('click',e=>{const z=e.target.closest('[data-buzz]');if
  if(t==='gemSave'||t==='gemLoad')gemAction(t);else if(t==='planSave'){schedulePlan();toast('Reminders scheduled')}else if(t==='openClock')post({type:'openClock'});});
 if(window.pulseNative){const _recv=window.pulseNative.receive;window.pulseNative.receive=m=>{if(m&&m.type==='quickLogs'){for(const l of m.items||[])S.logs.push(l);analyzeAll([today()]);save();render();toast(`Added ${m.items.length} log${m.items.length>1?'s':''} from widget`);return}if(m&&m.type==='notifStatus'){S.cfg.notif=m.status;return}_recv(m)}}
 if(NATIVE)setTimeout(()=>{try{if(S.cfg.plan)schedulePlan();widgetPush()}catch(e){}},4000);
+
+/* ---------- smart wake-up (WHOOP-style alarm options) ---------- */
+const WMODES={exact:['Exact time','Buzzes at your wake time. Simple and predictable.'],smart:['Smart window','Wakes you in light sleep during the window before your wake time, when your strap sees you surfacing. Never later than your wake time.'],cycle:['Sleep cycle','Aims for the end of your last full 90-minute sleep cycle before your wake time, so you wake between cycles instead of in deep sleep.'],goal:['Sleep goal','Waits until you have slept your full need, then wakes you at a light moment. Never later than your wake time.']};
+function wakeCard(p){const P=p.P,m=P.wmode||'smart',win=P.wwin||30;const wake=p.wake;const latestTxt=P.wake;
+ const onset=p.bed+.25;let prev='';if(m==='exact')prev=`Your strap buzzes at <b>${latestTxt}</b>.`;
+ else if(m==='smart')prev=`Window <b>${hhmm(wake-win/60)}–${latestTxt}</b>. If you are in deep sleep the whole time, it buzzes at ${latestTxt}.`;
+ else if(m==='cycle'){let w=wake;while(w<onset)w+=24;const n=Math.floor((w-onset)/1.5);const ends=[n-1,n].filter(x=>x>=3).map(x=>hhmm(onset+x*1.5));prev=`If you fall asleep around <b>${hhmm(onset)}</b>, cycles end near ${ends.map(e=>'<b>'+e+'</b>').join(' and ')}. PULSE uses the time you really fall asleep and aims for the last one before ${latestTxt}.`}
+ else prev=`Your need tonight is <b>${Math.floor(p.need/60)}h ${Math.round(p.need%60)}m</b>. Once you have slept that long, the next light moment wakes you, and ${latestTxt} at the latest.`;
+ const log=((strapStatus||{}).smart?.log||[]).slice(-3).reverse();
+ return `<div class="card"><div class="ch"><h3>Wake-up</h3><span class="small mut">strap alarm</span></div>
+ <div class="chips" style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(WMODES).map(([k,[n]])=>`<button class="chip" data-wm="${k}" aria-pressed="${m===k}">${n}</button>`).join('')}</div>
+ <p class="small" style="margin:10px 0 0">${WMODES[m][1]}</p>
+ ${m!=='exact'?`<label class="row between" style="margin-top:10px"><span class="small mut">Window before your wake time</span><select id="wWin" style="width:110px">${[10,20,30,45,60,90].map(x=>`<option value="${x}" ${x===win?'selected':''}>${x} min</option>`).join('')}</select></label>`:''}
+ <p class="small mut" style="margin:10px 0 0">${prev}</p>
+ ${log.length?`<div style="margin-top:10px">${log.map(l=>`<p class="small" style="margin:4px 0 0">☀︎ ${new Date(l.t).toLocaleDateString(undefined,{weekday:'short'})} ${timeOf(l.t)}: ${esc(l.reason)}${l.latest?` · ${Math.max(0,Math.round((l.latest-l.t)/60000))} min before ${timeOf(l.latest)}`:''}</p>`).join('')}</div>`:''}
+ <p class="small dim" style="margin:10px 0 0">Smart modes need PULSE running in the background (do not swipe it away) and the strap on. Double-tap the strap to stop the buzz.</p></div>`}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-wm]');if(!b)return;const P=planDefaults();P.wmode=b.dataset.wm;save();schedulePlan();renderPlan();haptic('light')});
+document.addEventListener('change',e=>{if(e.target.id==='wWin'){const P=planDefaults();P.wwin=+e.target.value;save();schedulePlan();renderPlan()}});
 /* ================= PULSE 3: stress, smarter workouts, Hevy, live Dexcom, glucose AI, WHOOP-style home ================= */
 const FIELDS=['hr','rm','tp','mv','st','ac','bs','dm'];
 let integ={dexcom:{},hevy:{},alerts:{on:true,low:70,urgent:55,high:250}};
@@ -1155,6 +1173,7 @@ sleepAnalysis=function(k){const key='sl'+k;if(memo.has(key))return memo.get(key)
   if(!best&&nValid>=180)for(const [m,st] of Q.sets){const b=slBlocks(valid,st,m==='heart'?180:120);if(!b)continue;
    if(m!=='strap'){const inn=[],out=[];for(let i=0;i<N;i++)if(hr[i]>0)(i>=b[0]&&i<=b[1]?inn:out).push(hr[i]);if(out.length<60){const dh=(S.intraday[addDays(k,-1)]?.hr||[]).slice(480,1080).filter(h=>h>0);out.push(...dh)}if(out.length>=60&&median(inn)>median(out)-(m==='heart'?8:5))continue}
    best=b;method=m;still=st;break}
+  if(best&&method==='strap'){while(best[1]>best[0]+60&&A.bs[best[1]]<.5)best[1]--}
   if(best){const hasMv=Q.hasMv,mvLow=Q.mvLow,hrMed=Q.hrMed;const [a,b]=best,L=b-a+1;
    const sh=[];for(let i=a;i<=b;i++)if(hr[i]>0&&still[i])sh.push(hr[i]);const sMed=median(sh)||median(hr.slice(a,b+1).filter(h=>h>0))||hrMed;
    const hr5=[],mv5=[];for(let i=a;i<=b;i++){let s1=0,n1=0,s2=0,n2=0;for(let j=Math.max(a,i-2);j<=Math.min(b,i+2);j++){if(hr[j]>0){s1+=hr[j];n1++}s2+=mv[j];n2++}hr5.push(n1?s1/n1:0);mv5.push(n2?s2/n2:0)}
@@ -1169,7 +1188,7 @@ sleepAnalysis=function(k){const key='sl'+k;if(memo.has(key))return memo.get(key)
    const deepRm=[],aslRm=[];for(let x=0;x<L;x++){const v=rm[a+x];if(v>0){if(f[x]===2)deepRm.push(v);if(f[x]>0)aslRm.push(v)}}
    const shrv=deepRm.length>=10?median(deepRm):aslRm.length>=10?median(aslRm):null;const tps=tp.slice(a,b+1).filter(v=>v>0);
    const startMs=slBase(k)+a*60000;let lastV=-1;for(let i=N-1;i>=0;i--)if(hr[i]>0){lastV=i;break}
-   const lastAbs=slBase(k)+lastV*60000;const ongoing=method!=='you'&&b>=lastV-5&&lastV<N-1&&lastAbs>Date.now()-45*60000;const partial=method!=='you'&&!ongoing&&b>=lastV-5&&lastV<N-1&&lastV<660;
+   const lastAbs=slBase(k)+lastV*60000;let ongoing=method!=='you'&&b>=lastV-5&&lastV<N-1&&lastAbs>Date.now()-45*60000;if(ongoing&&A.bs.some(x=>x>0)){const lb=[];for(let i=lastV;i>=0&&lb.length<5;i--)if(hr[i]>0)lb.push(A.bs[i]);if(mean(lb)<.5)ongoing=false}const partial=method!=='you'&&!ongoing&&b>=lastV-5&&lastV<N-1&&lastV<660;
    res={ongoing,partial,method,a,b,L,startMs,endMs:startMs+L*60000,on:+(18+a/60).toFixed(2),wk:+((18*60+b+1)/60-24).toFixed(2),stg:f,hr:hr.slice(a,b+1),rm:rm.slice(a,b+1),
     asl,awk:cnt[0],lt:cnt[1],dp:cnt[2],rem:cnt[3],nod,eff:Math.round(asl/Math.max(1,L-nod)*100),dist,srhr:low!=null?Math.round(low):null,shrv:shrv!=null?Math.round(shrv):null,stmp:tps.length>=10?+median(tps).toFixed(2):null,hasMv}}}
  memo.set(key,res);return res};

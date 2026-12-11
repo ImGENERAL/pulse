@@ -92,7 +92,12 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     func rawFiles() -> [URL] {
         let files = ((try? FileManager.default.contentsOfDirectory(at: rawDir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        let logs = files.filter { $0.lastPathComponent.hasPrefix("raw-") }.suffix(4)
+        let cutoff = Date().addingTimeInterval(-36 * 3600)
+        let logs = files.filter { f in
+            guard f.lastPathComponent.hasPrefix("raw-") else { return false }
+            let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            return m > cutoff
+        }.suffix(6)
         return Array(logs) + files.filter { $0.lastPathComponent.hasPrefix("zz-") }
     }
 
@@ -126,7 +131,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         var s: [String: Any] = ["state": state.rawValue, "message": message, "gen": gen == .g4 ? "WHOOP 4.0" : "WHOOP 5.0 / MG",
                                 "name": peripheral?.name ?? "", "bursts": bursts, "badCRC": badCRC,
                                 "readings": store.readingsThisSync, "live": liveOn,
-                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " "), "firstError": firstError, "alarmAt": defaults.double(forKey: "confirmedAlarm") * 1000, "diag": diag.suffix(8).joined(separator: "\n")]
+                                "kinds": kinds.map { "\($0.key):\($0.value)" }.joined(separator: " "), "firstError": firstError, "alarmAt": defaults.double(forKey: "confirmedAlarm") * 1000, "smart": smart.status(), "diag": diag.suffix(8).joined(separator: "\n")]
         if let b = battery { s["battery"] = b }
         if let l = lastSync { s["lastSync"] = l.timeIntervalSince1970 * 1000 }
         return s
@@ -336,7 +341,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         NSLog("PULSE sync done: %@ bursts=%ld badCRC=%ld kinds=%@", why, bursts, badCRC, kinds.description)
         if !changed.isEmpty { onDaysChanged?(changed) }
         saveFirmwareLog()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.flushQueued() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.flushQueued(); self?.smart.save(); self?.smartCheck() }
         runCompletions()
         if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
     }
@@ -374,7 +379,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         case 0x2f:
             kinds[p[1], default: 0] += 1
             if kinds[p[1]] == 1 { note("record kind \(p[1]) (\(p.count) bytes): " + p.prefix(80).map { String(format: "%02x", $0) }.joined()) }
-            if let r = WhoopProtocol.decodeRecord(p, gen: gen) { store.add(r) }
+            if let r = WhoopProtocol.decodeRecord(p, gen: gen) { store.add(r); smart.feed(r) }
             if store.readingsThisSync % 600 == 0 && store.readingsThisSync > 0 { say("Syncing… \(store.readingsThisSync) readings") }
         case 0x32 where p.count > 13:
             fwText.append(contentsOf: p[13...].filter { $0 != 0 })
@@ -403,7 +408,9 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     /// Commands that must not interleave with a history download wait until it ends.
     private func send(_ c: UInt8, _ data: [UInt8], _ label: String) {
         guard cmdChar != nil, peripheral?.state == .connected else { note("\(label): strap not connected, kept for later"); queued.append((c, data, label)); return }
-        if syncState != "idle" { note("\(label): waiting for the sync to finish"); queued.append((c, data, label)); return }
+        // Haptics and alarm commands go straight away, even during a history download (verified safe on WHOOP 5).
+        let immediate: Set<UInt8> = [19, 66, 67, 68, 69, 122]
+        if syncState != "idle" && !immediate.contains(c) { note("\(label): waiting for the sync to finish"); queued.append((c, data, label)); return }
         note("\(label): sending command \(c)")
         cmd(c, data)
     }
@@ -419,8 +426,21 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     static let buzzFx: [UInt8] = [47, 0x98, 47, 0x98, 47, 0x98, 47, 0x98]
 
     /// Alarm SET (66), revision 4: [4, id, unix u32, ticks u16, 8 effects, loop u16, repeat, duration s, crescendo].
-    func setAlarm(unix: UInt32) {
-        defaults.set(Double(unix), forKey: "pendingAlarm")
+    private var testAlarmUntil = Date.distantPast
+    let smart = SmartWake()
+    private var lastSmartCheck = Date.distantPast
+
+    func setAlarm(unix: UInt32, test: Bool = false) {
+        if test { testAlarmUntil = Date(timeIntervalSince1970: Double(unix) + 90) }
+        else {
+            defaults.set(Double(unix), forKey: "pendingAlarm")
+            // never overwrite a test alarm that has not rung yet; send the daily alarm right after it
+            if Date() < testAlarmUntil {
+                note("daily alarm kept until the test alarm has rung")
+                DispatchQueue.main.asyncAfter(deadline: .now() + testAlarmUntil.timeIntervalSinceNow + 2) { [weak self] in self?.resendAlarm() }
+                return
+            }
+        }
         queued.removeAll { $0.0 == 66 || $0.0 == 4 }
         if gen == .g5 {
             let body: [UInt8] = [4, 1] + WhoopProtocol.le32(unix) + [0, 0] + StrapManager.buzzFx + [0, 0, 7, 60, 0]
@@ -434,7 +454,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func buzzTest(_ kind: String) {
         switch kind {
         case "a": send(19, [1, 47, 0x98, 0, 0, 0, 0, 0, 0, 0, 0, 0], "buzz now")
-        case "b": setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 120))
+        case "b": setAlarm(unix: UInt32(Date().timeIntervalSince1970 + 120), test: true)
         case "c": send(67, [4, 1], "read alarm")
         case "d": send(68, [2, 1], "ring alarm 1 now")
         case "e": send(19, [1] + StrapManager.buzzFx + [0, 0, 2], "long buzz")
@@ -489,8 +509,25 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
 
     private func resendAlarm() {
-        let t = defaults.double(forKey: "pendingAlarm")
+        let next = smart.latest
+        let t = next > 0 ? next : defaults.double(forKey: "pendingAlarm")
         if t > Date().timeIntervalSince1970 + 5 { setAlarm(unix: UInt32(t)) }
+    }
+
+    /// Smart wake: inside the window, keep data fresh and move the alarm to now when you surface.
+    func smartCheck() {
+        guard smart.inWindow() else { return }
+        let now = Date().timeIntervalSince1970
+        if let reason = smart.decide(now: now) {
+            note("smart wake: \(reason)")
+            let t = UInt32(now + 12)
+            send(66, [4, 1] + WhoopProtocol.le32(t) + [0, 0] + StrapManager.buzzFx + [0, 0, 7, 60, 0], "smart wake alarm now")
+            smart.markFired(reason: reason, at: now)
+            defaults.set(0, forKey: "pendingAlarm")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in self?.resendAlarm() }   // next day's alarm afterwards
+            publish(); return
+        }
+        if syncState == "idle", (lastSync.map { Date().timeIntervalSince($0) > 100 } ?? true) { syncNow(manual: false) }
     }
 
     // MARK: live heart rate
@@ -530,6 +567,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
         lastRx = Date()
         if lastRx.timeIntervalSince(lastWake) > 60 { lastWake = lastRx; onWake?(); DispatchQueue.main.async { [weak self] in self?.syncIfDue() } }
+        if smart.inWindow() && lastRx.timeIntervalSince(lastSmartCheck) > 30 { lastSmartCheck = lastRx; DispatchQueue.main.async { [weak self] in self?.smartCheck() } }
         rxBytes += b.count
         logRaw(b)
         if b.first == 0x10 && buf.isEmpty && b.count >= 4 {

@@ -172,6 +172,8 @@ final class Core: NSObject, WKScriptMessageHandler {
         case "share": share()
         case "shareRaw": shareRaw()
         case "strapAlarm":
+            if let q = body["queue"] as? [Double] { strap.smart.setQueue(q.map { $0 / 1000 }) }
+            strap.smart.configure(["mode": body["mode"] as? String ?? "exact", "window": body["window"] as? Double ?? 30, "need": body["need"] as? Double ?? 480])
             if let t = body["t"] as? Double { strap.setAlarm(unix: UInt32(t / 1000)) }
         case "buzzTest": strap.buzzTest((body["kind"] as? String) ?? "c")
         case "widget": if let j = body["json"] as? String { Extras.saveWidget(j) }
@@ -243,6 +245,12 @@ final class Core: NSObject, WKScriptMessageHandler {
 
     private func shareRaw() {
         var items: [Any] = strap.rawFiles()
+        if FileManager.default.fileExists(atPath: stateURL.path) {
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-backup.json")
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.copyItem(at: stateURL, to: copy)
+            items.append(copy)
+        }
         let info = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-strap-status.json")
         if let d = try? JSONSerialization.data(withJSONObject: strap.status(), options: .prettyPrinted) { try? d.write(to: info); items.append(info) }
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
