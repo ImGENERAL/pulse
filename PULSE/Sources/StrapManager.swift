@@ -282,6 +282,12 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
     // MARK: history sync
 
+    /// Pull new history when the last sync is older than `minutes`. Called on app open and whenever the strap wakes the app.
+    func syncIfDue(minutes: Double = 15) {
+        guard syncState == "idle", peripheral?.state == .connected, cmdChar != nil else { return }
+        if (lastSync.map { Date().timeIntervalSince($0) > minutes * 60 } ?? true) { syncNow(manual: false) }
+    }
+
     func syncNow(manual: Bool, completion: (() -> Void)? = nil) {
         if let completion { syncCompletions.append(completion) }
         guard let current = peripheral, current.state == .connected, cmdChar != nil else {
@@ -523,7 +529,7 @@ final class StrapManager: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             return
         }
         lastRx = Date()
-        if lastRx.timeIntervalSince(lastWake) > 60 { lastWake = lastRx; onWake?() }
+        if lastRx.timeIntervalSince(lastWake) > 60 { lastWake = lastRx; onWake?(); DispatchQueue.main.async { [weak self] in self?.syncIfDue() } }
         rxBytes += b.count
         logRaw(b)
         if b.first == 0x10 && buf.isEmpty && b.count >= 4 {

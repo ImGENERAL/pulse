@@ -65,6 +65,7 @@ final class Core: NSObject, WKScriptMessageHandler {
             if bg != .invalid { app.endBackgroundTask(bg); bg = .invalid }
         }
         hevy.sync()
+        if app.applicationState == .active { strap.syncIfDue(minutes: 3) }
     }
 
     func sendIntegrations() {
